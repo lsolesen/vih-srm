@@ -152,13 +152,14 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: '8.4.0',
+      version: '9.1.0',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,
         labelSlope: el('labelSlope') ? el('labelSlope').value : '20.82',
         wattScale: el('wattScale').value,
         cadDiv: el('cadDiv').value,
+        hrDiv: el('hrDiv') ? el('hrDiv').value : '32',
         athleteWeight: el('athleteWeight').value
       },
       testCount: all.length,

@@ -172,12 +172,20 @@
       if (cur5 > state.best5sLive) state.best5sLive = cur5;
     }
 
-    if (rawHrCandidate >= 35 && rawHrCandidate <= 240) {
-      state.hrBpm = rawHrCandidate;
-      el('hrMetricCard').style.display = 'block';
+    var bleBpm = (window.SRM.bleHr && window.SRM.bleHr.getActiveHr) ? window.SRM.bleHr.getActiveHr() : 0;
+    var bleConn = (window.SRM.bleHr && window.SRM.bleHr.isConnected) ? window.SRM.bleHr.isConnected() : false;
+    if (bleBpm >= 30 && bleBpm <= 245) {
+      state.hrBpm = bleBpm;
       el('mHr').textContent = state.hrBpm;
+      el('mHrSub').textContent = 'Bluetooth (BLE)';
+    } else if (rawHrCandidate >= 35 && rawHrCandidate <= 240) {
+      state.hrBpm = rawHrCandidate;
+      el('mHr').textContent = state.hrBpm;
+      el('mHrSub').textContent = state.simulating ? 'Simuleret puls' : 'Fra SRM (5 kHz)';
     } else {
       state.hrBpm = 0;
+      el('mHr').textContent = '--';
+      el('mHrSub').textContent = bleConn ? 'BLE venter på puls...' : '5 kHz / Klik ♥ BLE';
     }
 
     var weight = Math.max(30, Number(el('athleteWeight').value) || 75);
@@ -196,7 +204,7 @@
     el('raw13a').textContent = state.raw13a;
     el('raw13b').textContent = state.raw13b;
     el('raw14a').textContent = state.raw14a;
-    el('raw14b').textContent = state.raw14b;
+    el('raw14b').textContent = state.raw14bWord ? (state.raw14bWord + ' (' + state.raw14b + ' BPM)') : state.raw14b;
 
     window.SRM.charts.updateTargetAccuracyUI(state);
     refreshTimeCard();
@@ -267,6 +275,7 @@
     state.graphData.push({
       w: state.wattsDisplay,
       c: state.cadence,
+      hr: state.hrBpm || 0,
       t: state.mode === 'ERG' ? state.targetWatts : 0,
       marker: Boolean(pendingMarker)
     });
@@ -413,7 +422,15 @@
   }
 
   function setTargetWatts(w) {
-    state.targetWatts = Math.max(20, Math.min(1500, Math.round(w)));
+    var nextW = Math.max(20, Math.min(1500, Math.round(w)));
+    if (nextW !== state.targetWatts) {
+      state.ergLockedBrake = 0;
+      state.ergSteadyCount = 0;
+    }
+    if (Math.abs(nextW - state.targetWatts) >= 15) {
+      state.ergITrim = Math.round((state.ergITrim || 0) * 0.4);
+    }
+    state.targetWatts = nextW;
     el('manualWatt').value = state.targetWatts;
     if (state.mode === 'ERG') el('mTarget').textContent = state.targetWatts;
     window.SRM.charts.updateTargetAccuracyUI(state);
@@ -812,6 +829,22 @@
     el('mPeak5sSub').textContent = 'Best 5s: 0 W';
   });
 
+  if (el('bleHrBtn')) {
+    el('bleHrBtn').addEventListener('click', function () {
+      window.SRM.bleHr.toggleBleHr(function (connected, devName, bpm) {
+        el('bleHrBtn').classList.toggle('ble-on', connected);
+        el('bleHrBtn').innerHTML = connected ? '&#9829; Aktiv' : '&#9829; BLE';
+        if (connected) {
+          el('mHr').textContent = bpm > 0 ? bpm : '--';
+          el('mHrSub').textContent = devName || 'Bluetooth (BLE)';
+        } else {
+          el('mHr').textContent = '--';
+          el('mHrSub').textContent = '5 kHz / Klik ♥ BLE';
+        }
+      });
+    });
+  }
+
   el('qcToggleHeader').addEventListener('click', function () {
     var open = el('qcBody').classList.toggle('open');
     el('qcChevron').innerHTML = open ? '&#9650; Luk' : '&#9660; Detaljer';
@@ -832,6 +865,7 @@
     if (el('labelSlope')) el('labelSlope').value = '20.82';
     el('wattScale').value = '1.000';
     el('cadDiv').value = '32';
+    if (el('hrDiv')) el('hrDiv').value = '32';
     window.SRM.storage.saveSettings();
     window.SRM.protocol.updateCalibrationUI(state);
   });
@@ -901,7 +935,7 @@
       var series = [];
       for (var k = 0; k < test.samples.length; k++) {
         var s = test.samples[k];
-        series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, t: Number(s.target_watts) || 0, marker: Boolean(s.marker) });
+        series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: Boolean(s.marker) });
       }
       window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
     } else if (action === 'csv' && test) {
@@ -1085,7 +1119,7 @@
           if (swRegistration.waiting) {
             showUpdateReady(swRegistration.waiting);
           } else if (!swRegistration.installing && msgEl) {
-            msgEl.textContent = 'Du kører allerede den nyeste version (v8.4.0).';
+            msgEl.textContent = 'Du kører allerede den nyeste version (v9.1.0).';
             msgEl.style.color = '#4ade80';
           }
         } catch (err) {

@@ -19,6 +19,7 @@
       if (saved.labelSlope && el('labelSlope')) el('labelSlope').value = saved.labelSlope;
       if (saved.wattScale && el('wattScale')) el('wattScale').value = saved.wattScale;
       if (saved.cadDiv && el('cadDiv')) el('cadDiv').value = saved.cadDiv;
+      if (saved.hrDiv && el('hrDiv')) el('hrDiv').value = saved.hrDiv;
       if (saved.athleteWeight && el('athleteWeight')) el('athleteWeight').value = saved.athleteWeight;
       if (saved.rollingWindow && el('rollingWindowSelect')) el('rollingWindowSelect').value = saved.rollingWindow;
       if (saved.soundEnabled !== undefined) {
@@ -37,6 +38,7 @@
         labelSlope: el('labelSlope') ? el('labelSlope').value : '20.82',
         wattScale: el('wattScale').value,
         cadDiv: el('cadDiv').value,
+        hrDiv: el('hrDiv') ? el('hrDiv').value : '32',
         athleteWeight: el('athleteWeight').value,
         rollingWindow: el('rollingWindowSelect').value,
         soundEnabled: window.SRM.audio.isEnabled()

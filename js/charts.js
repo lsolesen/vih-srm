@@ -124,6 +124,32 @@
     }
     c.stroke();
 
+    // Puls-kurve (Rød #fb7185, skala 40-220 BPM)
+    var lastValidHr = 0;
+    for (var hi = 0; hi < series.length; hi++) {
+      if ((Number(series[hi].hr) || 0) >= 35) lastValidHr = Number(series[hi].hr);
+    }
+    if (lastValidHr >= 35) {
+      c.strokeStyle = '#fb7185';
+      c.lineWidth = 2.1;
+      c.beginPath();
+      var startedHr = false;
+      var lastYh = 20;
+      for (var hIdx = 0; hIdx < series.length; hIdx++) {
+        var hrVal = Number(series[hIdx].hr) || 0;
+        if (hrVal < 35) continue;
+        var xh = (hIdx / (series.length - 1)) * w;
+        var normHr = Math.max(0, Math.min(1, (hrVal - 40) / 180));
+        var yh = h - normHr * (h - 24) - 12;
+        lastYh = yh;
+        if (!startedHr) { c.moveTo(xh, yh); startedHr = true; }
+        else { c.lineTo(xh, yh); }
+      }
+      c.stroke();
+      c.fillStyle = '#fb7185';
+      c.fillText('♥ ' + Math.round(lastValidHr) + ' BPM', w - 92, Math.max(28, Math.min(h - 10, lastYh - 6)));
+    }
+
     // Markør-streger
     for (var mk = 0; mk < series.length; mk++) {
       if (series[mk].marker) {

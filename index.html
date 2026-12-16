@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.1.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -22,7 +22,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1>SRM Lab</h1>
+          <h1>SRM Lab <span style="font-size:0.75rem; color:#38bdf8; font-weight:600;">v9.1</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -135,10 +135,11 @@
           <div id="mPeak" class="value c-peak">0</div>
           <div class="sub" id="mPeak5sSub">Best 5s: 0 W</div>
         </div>
-        <div class="metric" id="hrMetricCard" style="display: none;">
-          <div class="label">SRM Puls (BPM)</div>
-          <div id="mHr" class="value c-hr">0</div>
-          <div class="sub">Fra SRM modtager</div>
+        <div class="metric" id="hrMetricCard">
+          <button id="bleHrBtn" type="button" class="mini-reset-btn mini-hr-btn" title="Par eller afbryd Bluetooth-pulsbælte (Garmin/Polar/Wahoo)">&#9829; BLE</button>
+          <div class="label">Puls (BPM)</div>
+          <div id="mHr" class="value c-hr">--</div>
+          <div class="sub" id="mHrSub">5 kHz / Klik &#9829; BLE</div>
         </div>
         <div class="metric">
           <div class="label">Bremse</div>
@@ -155,7 +156,7 @@
       <section class="card">
         <div class="chart-header">
           <div class="row">
-            <h2 style="margin:0;">Live Graf (Blå = Watt, Stiplet = Mål, Grøn = Kadence)</h2>
+            <h2 style="margin:0;">Live Graf (Blå = Watt, Stiplet = Mål, Grøn = Kadence, Rød = Puls)</h2>
             <button id="exitRiderBtn" type="button" class="btn-primary">Afslut Rytter-skærm</button>
           </div>
           <div id="targetAccuracyBox" class="target-gauge-wrap">
@@ -370,7 +371,7 @@
             <div>Rå 0x13[0..1] (Watt): <strong id="raw13a">0</strong></div>
             <div>Rå 0x13[2..3] (Svinghjul): <strong id="raw13b">0</strong></div>
             <div>Rå 0x14[0..1] (Kad*32): <strong id="raw14a">0</strong></div>
-            <div>Rå 0x14[2..3] (Puls): <strong id="raw14b">0</strong></div>
+            <div>Rå 0x14[2..3] (Puls*32): <strong id="raw14b">0</strong></div>
           </div>
           <div class="hint">
             Read-only tjek: Appen aflæser kun cyklens kalibreringsregistre passivt (skriver aldrig til dem). Nulstil altid Zero Offset i SRMWin eller på PowerControl før test.
@@ -445,9 +446,13 @@
           <label for="wattScale">Watt-faktor (0x13)</label>
           <input id="wattScale" type="number" step="0.005" value="1.000" />
         </div>
-        <div class="field" style="flex:1; min-width:110px;">
+        <div class="field" style="flex:1; min-width:105px;">
           <label for="cadDiv">Kadence-div (0x14)</label>
           <input id="cadDiv" type="number" step="0.5" value="32" />
+        </div>
+        <div class="field" style="flex:1; min-width:105px;">
+          <label for="hrDiv">Puls-div (0x14)</label>
+          <input id="hrDiv" type="number" step="0.5" value="32" />
         </div>
       </div>
       <div class="hint" style="margin-top:0;">
@@ -473,7 +478,7 @@
 
       <div class="row" style="justify-content: space-between;">
         <div>
-          <span style="font-size:0.84rem; color:#cbd5e1;">App-version: <strong id="appVersionText">v8.4.0</strong></span>
+          <span style="font-size:0.84rem; color:#cbd5e1;">App-version: <strong id="appVersionText">v9.1.0</strong></span>
           <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
         </div>
         <div class="row">
@@ -490,13 +495,14 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js" defer></script>
-  <script src="./js/audio.js" defer></script>
-  <script src="./js/storage.js" defer></script>
-  <script src="./js/metrics.js" defer></script>
-  <script src="./js/charts.js" defer></script>
-  <script src="./js/export.js" defer></script>
-  <script src="./js/protocol.js" defer></script>
-  <script src="./js/app.js" defer></script>
+  <script src="./js/utils.js?v=9.1.0" defer></script>
+  <script src="./js/audio.js?v=9.1.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.1.0" defer></script>
+  <script src="./js/storage.js?v=9.1.0" defer></script>
+  <script src="./js/metrics.js?v=9.1.0" defer></script>
+  <script src="./js/charts.js?v=9.1.0" defer></script>
+  <script src="./js/export.js?v=9.1.0" defer></script>
+  <script src="./js/protocol.js?v=9.1.0" defer></script>
+  <script src="./js/app.js?v=9.1.0" defer></script>
 </body>
 </html>

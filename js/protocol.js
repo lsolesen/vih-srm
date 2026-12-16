@@ -229,11 +229,17 @@
       var r14 = await sendCommand(state, buildFrame(0x14, 0x00, 0x00, 0x00, 0x00), turbo ? 140 : 240, turbo);
       if (r14 && r14[4] === 0x14) {
         state.raw14a = u16LE(r14[5], r14[6]);
+        // SRM sender både Kadence (D0..1) og Puls (D2..3) i 1/32 fastkomma-format (værdi = BPM * 32)
         var hrWord = u16LE(r14[7], r14[8]);
-        if (hrWord >= 35 && hrWord <= 240) state.raw14b = hrWord;
-        else if (r14[7] >= 35 && r14[7] <= 240) state.raw14b = r14[7];
-        else if (r14[8] >= 35 && r14[8] <= 240) state.raw14b = r14[8];
-        else state.raw14b = hrWord;
+        state.raw14bWord = hrWord;
+        var hrDiv = (el('hrDiv') ? Number(el('hrDiv').value) : 32) || 32;
+        if (hrWord >= Math.round(28 * hrDiv) && hrWord <= Math.round(245 * hrDiv)) {
+          state.raw14b = Math.round(hrWord / hrDiv);
+        } else if (hrWord >= 35 && hrWord <= 240) {
+          state.raw14b = hrWord;
+        } else {
+          state.raw14b = 0;
+        }
       }
 
       var wattScale = Number(el('wattScale').value) || 1.0;
@@ -248,21 +254,110 @@
         }
 
         if (state.mode === 'ERG') {
-          if (cad >= 20 && state.raw13a > 10) {
+          var nowMs = Date.now();
+          var hasCrankPacket = (state.raw13a !== state.lastSeenRaw13a) || (state.raw14a !== state.lastSeenRaw14a);
+          if (hasCrankPacket) {
+            state.lastSeenRaw13a = state.raw13a;
+            state.lastSeenRaw14a = state.raw14a;
+            state.lastCrankPacketMs = nowMs;
+          }
+
+          // Friløbs-detektor: SRM fryser 0x13/0x14 i ~3 sek når rytteren stopper, mens svinghjulet falder
+          var msSinceCrank = nowMs - (state.lastCrankPacketMs || nowMs);
+          var flyDropping = (state.lastPollFly > 0) && ((state.raw13b - state.lastPollFly) < -80);
+          if (state.raw13b !== state.lastPollFly) {
+            state.isCoasting = (msSinceCrank > 1450) && flyDropping;
+            state.lastPollFly = state.raw13b;
+          }
+
+          if (cad >= 22 && !state.isCoasting && (state.raw13a > 8 || !state.brakeIsIdle)) {
+            var effFly = state.raw13b > 1500 ? state.raw13b : (cad * 90.2);
+
+            // Eksponentielt glattet svinghjulshastighed så naturligt pedaltråd (±0.5 RPM) ikke får bremsen til at vandre
+            if (!state.smoothFly || state.brakeIsIdle) {
+              state.smoothFly = effFly;
+            } else {
+              var flyJumpRatio = Math.abs(effFly - state.smoothFly) / Math.max(2000, state.smoothFly);
+              var alphaFly = flyJumpRatio > 0.05 ? 0.45 : 0.14;
+              state.smoothFly = state.smoothFly * (1 - alphaFly) + effFly * alphaFly;
+            }
+
+            // 1. 9-punkts 2D kalibreret hvirvelstrøms-model på tværs af 50-100 RPM og 90-320 W:
+            //    W = 18 + 0.0016435 * B^1.490 * (F / 8000)^1.538
+            var fNormSmooth = Math.max(0.42, Math.min(1.75, state.smoothFly / 8000));
+            var netTargetW = Math.max(6, state.targetWatts - 18);
+            var bFeedforward = Math.pow(netTargetW / (0.0016435 * Math.pow(fNormSmooth, 1.538)), 1 / 1.490);
+
             if (state.brakeIsIdle) {
-              state.brakeLevel = Math.max(250, Math.min(2600, Math.round(state.targetWatts * 10.5)));
+              state.ergITrim = 0;
+              state.ergLockedBrake = 0;
+              state.ergSteadyCount = 0;
+              state.lastErgFly = effFly;
+              state.lastErgCad = cad;
+              state.lastErgUpdateMs = nowMs;
+              state.brakeLevel = Math.round(Math.max(300, Math.min(2600, bFeedforward * 0.90)));
               state.brakeIsIdle = false;
             }
-            var maxAllowedBrake = cad < 55 ? Math.round(900 + (cad - 20) * 45) : 4095;
-            var err = state.targetWatts - watts;
-            var gain = Math.abs(err) > 25 ? 2.2 : 1.2;
-            var step = Math.max(-140, Math.min(140, Math.round(err * gain)));
 
-            state.brakeLevel = Math.max(150, Math.min(maxAllowedBrake, state.brakeLevel + step));
-            el('mBrakeSub').textContent = cad < 55 ? 'Blød opstart' : 'ERG regulerer';
+            // 2. Opdatér KUN ved ny reel 1 Hz SRM-pedalmåling
+            if (hasCrankPacket && state.raw13a > 0) {
+              var dtSec = Math.max(0.45, Math.min(3.0, (nowMs - (state.lastErgUpdateMs || nowMs)) / 1000));
+              var dFlyPerSec = (effFly - (state.lastErgFly || effFly)) / dtSec;
+              var cadDelta = Math.abs(cad - (state.lastErgCad || cad));
+
+              // Kompensér for svinghjulets inerti ved acceleration/deceleration
+              var fNormInst = Math.max(0.42, Math.min(1.75, effFly / 8000));
+              var pAccelEst = Math.max(-35, Math.min(35, 24.0 * fNormInst * (dFlyPerSec / 100)));
+              var steadyEquivWatts = watts - 0.75 * pAccelEst;
+              var errSteady = state.targetWatts - steadyEquivWatts;
+              var deadbandW = Math.max(4.5, state.targetWatts * 0.03); // ±3% (min ±4.5 W)
+
+              if (Math.abs(errSteady) <= deadbandW && cadDelta <= 1.8) {
+                state.ergSteadyCount = (state.ergSteadyCount || 0) + 1;
+                // Lås bremsen helt fast på ét tal når kadence og watt har stabiliseret sig!
+                if (state.ergSteadyCount >= 2 && !state.ergLockedBrake) {
+                  state.ergLockedBrake = state.brakeLevel;
+                }
+              } else {
+                // Frigør lås hvis rytteren skifter kadence (>2.5 RPM) eller afviger tydeligt fra mål-watt (>deadband * 1.6)
+                if (cadDelta > 2.5 || Math.abs(errSteady) > deadbandW * 1.6) {
+                  state.ergLockedBrake = 0;
+                  state.ergSteadyCount = 0;
+                }
+                if (!state.ergLockedBrake) {
+                  var kiStep = Math.max(-55, Math.min(55, errSteady * 1.6));
+                  state.ergITrim = Math.max(-650, Math.min(650, (state.ergITrim || 0) + kiStep));
+                }
+              }
+
+              state.lastErgFly = effFly;
+              state.lastErgCad = cad;
+              state.lastErgUpdateMs = nowMs;
+            }
+
+            // 3. Hvis Steady-Lock er aktiv, hold bremsen 100% i ro; ellers glid blødt mod (B_ff + iTrim)
+            var maxAllowedBrake = cad < 52 ? Math.round(950 + (cad - 22) * 75) : 4095;
+            if (state.ergLockedBrake > 0 && cad >= 52) {
+              state.brakeLevel = Math.min(maxAllowedBrake, state.ergLockedBrake);
+              el('mBrakeSub').textContent = 'ERG låst (stabil)';
+            } else {
+              var desiredBrake = Math.max(200, Math.min(maxAllowedBrake, bFeedforward + (state.ergITrim || 0)));
+              var deltaB = desiredBrake - state.brakeLevel;
+              var maxSlew = 26;
+              if (Math.abs(deltaB) > maxSlew) {
+                state.brakeLevel = Math.round(state.brakeLevel + (deltaB > 0 ? maxSlew : -maxSlew));
+              } else if (Math.abs(deltaB) >= 2) {
+                state.brakeLevel = Math.round(state.brakeLevel + 0.42 * deltaB);
+              }
+              el('mBrakeSub').textContent = cad < 52 ? 'Blød opstart' : 'ERG tilpasser...';
+            }
             await sendBrake(state, state.brakeLevel, true);
           } else {
             state.brakeIsIdle = true;
+            state.isCoasting = false;
+            state.ergITrim = 0;
+            state.ergLockedBrake = 0;
+            state.ergSteadyCount = 0;
             state.brakeLevel = 512;
             el('mBrakeSub').textContent = 'Hvile (sluppet)';
             await sendBrake(state, 512, false);
@@ -378,10 +473,14 @@
         state.brakeLevel = 0;
       }
 
+      if (!state._simHr) state._simHr = 112;
+      var targetHr = Math.min(192, 82 + Math.max(0, w) * 0.36);
+      state._simHr = state._simHr + (targetHr - state._simHr) * (dt * 0.08);
       state.raw13a = Math.max(0, Math.round(w));
       state.raw13b = Math.round(cad * 90);
       state.raw14a = Math.round(cad * 32);
-      state.raw14b = 0;
+      state.raw14b = Math.round(state._simHr);
+      state.raw14bWord = state.raw14b * 32;
       onMetricCallback(Math.max(0, w), cad, state.raw14b, true);
       state.simTimer = setTimeout(runSimStep, turbo ? 75 : 250);
     }

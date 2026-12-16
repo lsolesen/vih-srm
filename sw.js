@@ -1,4 +1,4 @@
-const APP_VERSION = '8.4.0';
+const APP_VERSION = '9.1.0';
 const CACHE_NAME = 'srm-ergometer-lab-v' + APP_VERSION;
 const ASSETS = [
   './',
@@ -7,6 +7,7 @@ const ASSETS = [
   './css/styles.css',
   './js/utils.js',
   './js/audio.js',
+  './js/ble_hr.js',
   './js/storage.js',
   './js/metrics.js',
   './js/charts.js',
