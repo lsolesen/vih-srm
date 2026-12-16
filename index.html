@@ -31,6 +31,9 @@
       </div>
 
       <div class="topbar-right">
+        <!-- Vises automatisk når en ny PWA-version ligger klar på GitHub Pages -->
+        <button id="updatePwaBtn" type="button" class="btn-warn update-top-btn" style="display: none;" title="En ny version af appen er hentet og klar til aktivering">&#8635; Opdater App</button>
+
         <!-- Vises kun når IKKE forbundet -->
         <div id="connIdleGroup" class="conn-group">
           <button id="connectBtn" type="button" class="btn-primary">Forbind Cykel</button>
@@ -426,25 +429,29 @@
       </div>
 
       <div class="row">
-        <div class="field" style="flex:1;">
-          <label for="baudRate">Seriel Baudrate (COM3)</label>
+        <div class="field" style="flex:1; min-width:125px;">
+          <label for="baudRate">Baudrate (COM3)</label>
           <select id="baudRate">
             <option value="9600">9600 baud</option>
-            <option value="19200" selected>19200 baud (SRM standard)</option>
+            <option value="19200" selected>19200 baud (SRM)</option>
             <option value="38400">38400 baud</option>
           </select>
         </div>
-        <div class="field" style="flex:1;">
+        <div class="field" style="flex:1; min-width:125px;">
+          <label for="labelSlope">Mærkat Slope (Hz/Nm)</label>
+          <input id="labelSlope" type="number" step="0.01" min="5" max="60" value="20.82" />
+        </div>
+        <div class="field" style="flex:1; min-width:110px;">
           <label for="wattScale">Watt-faktor (0x13)</label>
           <input id="wattScale" type="number" step="0.005" value="1.000" />
         </div>
-        <div class="field" style="flex:1;">
-          <label for="cadDiv">Kadence-divisor (0x14)</label>
+        <div class="field" style="flex:1; min-width:110px;">
+          <label for="cadDiv">Kadence-div (0x14)</label>
           <input id="cadDiv" type="number" step="0.5" value="32" />
         </div>
       </div>
       <div class="hint" style="margin-top:0;">
-        Viser cyklen f.eks. 5 % for lavt ift. valideret kalibrering, kan <strong>Watt-faktor</strong> sættes til <code>1.050</code>.
+        <strong>Mærkat Slope (20.82 Hz/Nm)</strong> sammenlignes ved forbindelse mod cyklens kalibreringsregistre og bruges i QC &amp; rapport.
       </div>
 
       <hr style="border-color:#334155;">
@@ -460,6 +467,19 @@
           <input id="importBackupFile" type="file" accept=".json,application/json" style="display:none;" />
         </div>
         <div id="backupStatusMsg" class="hint" style="color:#4ade80;"></div>
+      </div>
+
+      <hr style="border-color:#334155;">
+
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <span style="font-size:0.84rem; color:#cbd5e1;">App-version: <strong id="appVersionText">v8.4.0</strong></span>
+          <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
+        </div>
+        <div class="row">
+          <button id="checkUpdateBtn" type="button">Tjek for opdatering</button>
+          <button id="applyUpdateModalBtn" type="button" class="btn-warn" style="display:none;">&#8635; Genindlæs ny version</button>
+        </div>
       </div>
 
       <div class="row" style="justify-content: flex-end;">

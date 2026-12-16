@@ -144,7 +144,7 @@
       ' &bull; <strong>Vægt:</strong> ' + (test.athleteWeight || 75) + ' kg &bull; <strong>Varighed:</strong> ' + test.durationS + ' sek &bull; <strong>QC:</strong> ' + test.qcStatus + '</p>' +
       '<div class="p-grid">' + cards + '</div>' +
       stagesHtml +
-      '<p style="margin-top:1.2rem; font-size:0.78rem; color:#475569;">Hardware: SRM High Performance Ergometer (Slope 20.82 Hz/Nm, Watt-faktor ' + escapeHtml(el('wattScale').value) + ').</p>';
+      '<p style="margin-top:1.2rem; font-size:0.78rem; color:#475569;">Hardware: SRM High Performance Ergometer (Mærkat Slope ' + escapeHtml(el('labelSlope') ? el('labelSlope').value : '20.82') + ' Hz/Nm, Watt-faktor ' + escapeHtml(el('wattScale').value) + ').</p>';
     window.print();
   }
 
@@ -152,10 +152,11 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: 8,
+      version: '8.4.0',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,
+        labelSlope: el('labelSlope') ? el('labelSlope').value : '20.82',
         wattScale: el('wattScale').value,
         cadDiv: el('cadDiv').value,
         athleteWeight: el('athleteWeight').value

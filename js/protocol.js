@@ -113,29 +113,59 @@
     await sendCommand(state, buildFrame(0x25, 0x00, 0x00, active ? 0xf0 : 0x00, 0x01), 200, false);
   }
 
+  function getLabelSlope() {
+    var val = el('labelSlope') ? Number(el('labelSlope').value) : 20.82;
+    return (val > 5 && val < 60) ? val : 20.82;
+  }
+
   function updateCalibrationUI(state) {
+    var labelSlope = getLabelSlope();
     var sTxt = state.storedZo > 0 ? (state.storedZo + ' Hz') : '--';
     var lTxt = state.liveZo > 0 ? (state.liveZo + ' Hz') : '--';
     if (el('rawStoredZo')) el('rawStoredZo').textContent = sTxt;
     if (el('rawLiveZo')) el('rawLiveZo').textContent = lTxt;
+
+    var candslopes = [];
+    if (state.reg2f) candslopes.push(state.reg2f / 1000);
+    if (state.reg31) candslopes.push(state.reg31 / 100);
+
     if (el('rawSlopeRegs')) {
-      var sr = [];
-      if (state.reg2f) sr.push((state.reg2f / 1000).toFixed(2));
-      if (state.reg31) sr.push((state.reg31 / 100).toFixed(2));
-      el('rawSlopeRegs').textContent = sr.length ? (sr.join(' / ') + ' (mærkat 20.82)') : '--';
+      var sr = candslopes.map(function (v) { return v.toFixed(2); });
+      el('rawSlopeRegs').textContent = sr.length ? (sr.join(' / ') + ' (mærkat ' + labelSlope.toFixed(2) + ')') : ('-- (mærkat ' + labelSlope.toFixed(2) + ')');
     }
+
+    var warnings = [];
     if (state.storedZo > 0 && state.liveZo > 0) {
       var diffHz = state.liveZo - state.storedZo;
-      var errW = (Math.abs(diffHz) / 20.82) * (2 * Math.PI * 90 / 60);
-      if (Math.abs(diffHz) >= 10 && !state.calWarnDismissed) {
-        el('calWarnBanner').style.display = 'flex';
-        el('calWarnText').textContent =
-          ' Mulig Zero-Offset-afvigelse i kranken: Ubelastet værdi (0x05 = ' + state.liveZo +
-          ' Hz) afviger med ' + (diffHz > 0 ? '+' : '') + diffHz + ' Hz fra gemt reference (0x01 = ' +
-          state.storedZo + ' Hz, svarende til ca. ' + errW.toFixed(1) + ' W ved 90 RPM). Tjek/nulstil Zero Offset på PowerControl eller i SRMWin før test!';
-      } else {
-        el('calWarnBanner').style.display = 'none';
+      var errW = (Math.abs(diffHz) / labelSlope) * (2 * Math.PI * 90 / 60);
+      if (Math.abs(diffHz) >= 10) {
+        warnings.push(
+          'Zero-Offset afvigelse: Ubelastet (0x05 = ' + state.liveZo + ' Hz) afviger ' +
+          (diffHz > 0 ? '+' : '') + diffHz + ' Hz fra gemt ref (0x01 = ' + state.storedZo +
+          ' Hz, ca. ' + errW.toFixed(1) + ' W ved 90 RPM).'
+        );
       }
+    }
+
+    if (candslopes.length > 0) {
+      var minSlopePct = 999;
+      for (var i = 0; i < candslopes.length; i++) {
+        var pct = Math.abs(candslopes[i] - labelSlope) / labelSlope * 100;
+        if (pct < minSlopePct) minSlopePct = pct;
+      }
+      if (minSlopePct > 3.5) {
+        warnings.push(
+          'Slope-afvigelse: Cyklens registre (' + candslopes.map(function (x) { return x.toFixed(2); }).join('/') +
+          ' Hz/Nm) afviger ' + minSlopePct.toFixed(1) + '% fra mærkat-slope (' + labelSlope.toFixed(2) + ' Hz/Nm).'
+        );
+      }
+    }
+
+    if (warnings.length > 0 && !state.calWarnDismissed) {
+      el('calWarnBanner').style.display = 'flex';
+      el('calWarnText').textContent = ' ' + warnings.join(' • ') + ' Tjek kalibrering i SRMWin/PowerControl før test.';
+    } else {
+      el('calWarnBanner').style.display = 'none';
     }
   }
 
@@ -199,7 +229,11 @@
       var r14 = await sendCommand(state, buildFrame(0x14, 0x00, 0x00, 0x00, 0x00), turbo ? 140 : 240, turbo);
       if (r14 && r14[4] === 0x14) {
         state.raw14a = u16LE(r14[5], r14[6]);
-        state.raw14b = u16LE(r14[7], r14[8]);
+        var hrWord = u16LE(r14[7], r14[8]);
+        if (hrWord >= 35 && hrWord <= 240) state.raw14b = hrWord;
+        else if (r14[7] >= 35 && r14[7] <= 240) state.raw14b = r14[7];
+        else if (r14[8] >= 35 && r14[8] <= 240) state.raw14b = r14[8];
+        else state.raw14b = hrWord;
       }
 
       var wattScale = Number(el('wattScale').value) || 1.0;

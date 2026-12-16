@@ -16,6 +16,7 @@
       if (!raw) return;
       var saved = JSON.parse(raw);
       if (saved.baudRate && el('baudRate')) el('baudRate').value = saved.baudRate;
+      if (saved.labelSlope && el('labelSlope')) el('labelSlope').value = saved.labelSlope;
       if (saved.wattScale && el('wattScale')) el('wattScale').value = saved.wattScale;
       if (saved.cadDiv && el('cadDiv')) el('cadDiv').value = saved.cadDiv;
       if (saved.athleteWeight && el('athleteWeight')) el('athleteWeight').value = saved.athleteWeight;
@@ -33,6 +34,7 @@
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({
         baudRate: el('baudRate').value,
+        labelSlope: el('labelSlope') ? el('labelSlope').value : '20.82',
         wattScale: el('wattScale').value,
         cadDiv: el('cadDiv').value,
         athleteWeight: el('athleteWeight').value,

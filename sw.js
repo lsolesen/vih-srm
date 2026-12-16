@@ -1,4 +1,5 @@
-const CACHE_NAME = 'srm-ergometer-lab-v8.3';
+const APP_VERSION = '8.4.0';
+const CACHE_NAME = 'srm-ergometer-lab-v' + APP_VERSION;
 const ASSETS = [
   './',
   './index.html',
@@ -21,8 +22,26 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => {
+      // Bypass HTTP browser cache when precaching a new SW version from GitHub Pages
+      return Promise.all(
+        ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' })).then((resp) => {
+            if (resp && resp.status === 200) {
+              return cache.put(url, resp);
+            }
+            return cache.add(url);
+          })
+        )
+      );
+    })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -46,12 +65,6 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
       if (cachedResponse) {
-        // Stale-while-revalidate for seamless GitHub Pages updates
-        fetch(event.request).then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, networkResponse.clone()));
-          }
-        }).catch(() => {});
         return cachedResponse;
       }
 

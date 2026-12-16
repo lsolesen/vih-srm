@@ -824,13 +824,16 @@
   el('closeSettingsBtn').addEventListener('click', function () { el('settingsModal').classList.remove('open'); });
   el('saveSettingsBtn').addEventListener('click', function () {
     window.SRM.storage.saveSettings();
+    window.SRM.protocol.updateCalibrationUI(state);
     el('settingsModal').classList.remove('open');
   });
   el('resetSettingsBtn').addEventListener('click', function () {
     el('baudRate').value = '19200';
+    if (el('labelSlope')) el('labelSlope').value = '20.82';
     el('wattScale').value = '1.000';
     el('cadDiv').value = '32';
     window.SRM.storage.saveSettings();
+    window.SRM.protocol.updateCalibrationUI(state);
   });
   el('settingsModal').addEventListener('click', function (e) {
     if (e.target === el('settingsModal')) el('settingsModal').classList.remove('open');
@@ -984,13 +987,114 @@
 
   // PWA Service Worker & Install Prompt
   function initPWA() {
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    var swRegistration = null;
+    var waitingWorker = null;
+    var refreshing = false;
+
+    function refreshGearDot() {
+      var dot = el('installDot');
+      if (!dot) return;
+      if (waitingWorker) {
+        dot.style.display = 'block';
+        dot.classList.add('update-ready');
+      } else if (deferredInstallPrompt) {
+        dot.style.display = 'block';
+        dot.classList.remove('update-ready');
+      } else {
+        dot.style.display = 'none';
+        dot.classList.remove('update-ready');
+      }
     }
 
     function setInstallAvailable(avail) {
       if (el('pwaInstallSection')) el('pwaInstallSection').style.display = avail ? 'flex' : 'none';
-      if (el('installDot')) el('installDot').style.display = avail ? 'block' : 'none';
+      refreshGearDot();
+    }
+
+    function showUpdateReady(worker) {
+      waitingWorker = worker;
+      if (el('updatePwaBtn')) el('updatePwaBtn').style.display = 'inline-block';
+      if (el('applyUpdateModalBtn')) el('applyUpdateModalBtn').style.display = 'inline-block';
+      if (el('updateStatusMsg')) {
+        el('updateStatusMsg').textContent = 'Ny version hentet og klar! Klik for at opdatere.';
+        el('updateStatusMsg').style.color = '#f59e0b';
+      }
+      refreshGearDot();
+    }
+
+    function applyWaitingUpdate() {
+      if (state.recording) {
+        var ok = window.confirm('En optagelse er i gang. Vil du gemme/stoppe optagelsen før opdatering?');
+        if (!ok) return;
+        stopAndSaveRecording();
+      }
+      if (waitingWorker) {
+        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        window.location.reload();
+      }
+    }
+
+    if (el('updatePwaBtn')) {
+      el('updatePwaBtn').addEventListener('click', applyWaitingUpdate);
+    }
+    if (el('applyUpdateModalBtn')) {
+      el('applyUpdateModalBtn').addEventListener('click', applyWaitingUpdate);
+    }
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
+      navigator.serviceWorker.register('./sw.js').then(function (reg) {
+        swRegistration = reg;
+        if (reg.waiting) {
+          showUpdateReady(reg.waiting);
+        }
+        reg.addEventListener('updatefound', function () {
+          var newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', function () {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              showUpdateReady(newWorker);
+            }
+          });
+        });
+      }).catch(function () {});
+    }
+
+    if (el('checkUpdateBtn')) {
+      el('checkUpdateBtn').addEventListener('click', async function () {
+        var msgEl = el('updateStatusMsg');
+        if (!swRegistration) {
+          if (msgEl) {
+            msgEl.textContent = 'Service Worker kører kun over HTTPS (GitHub Pages) eller localhost.';
+            msgEl.style.color = '#94a3b8';
+          }
+          return;
+        }
+        if (msgEl) {
+          msgEl.textContent = 'Søger efter ny version på serveren...';
+          msgEl.style.color = '#94a3b8';
+        }
+        try {
+          await swRegistration.update();
+          if (swRegistration.waiting) {
+            showUpdateReady(swRegistration.waiting);
+          } else if (!swRegistration.installing && msgEl) {
+            msgEl.textContent = 'Du kører allerede den nyeste version (v8.4.0).';
+            msgEl.style.color = '#4ade80';
+          }
+        } catch (err) {
+          if (msgEl) {
+            msgEl.textContent = 'Kunne ikke tjekke opdatering (er du offline?).';
+            msgEl.style.color = '#f59e0b';
+          }
+        }
+      });
     }
 
     window.addEventListener('beforeinstallprompt', function (e) {
