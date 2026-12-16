@@ -172,19 +172,25 @@
   async function readCalibrationRegisters(state) {
     // KUN PASSIV AFLÆSNING (Read-only): skriver aldrig til cyklens kalibreringsregistre
     var r05 = await sendCommand(state, buildFrame(0x05, 0x00, 0x00, 0x01, 0x00), 280, false);
-    if (r05) {
-      state.liveZo = u16LE(r05[5], r05[6]);
-      state.qc.liveZo = state.liveZo;
+    if (r05 && (r05[4] === 0x02 || r05[4] === 0x05)) {
+      var v05 = u16LE(r05[5], r05[6]);
+      if (v05 > 200 && v05 < 1500) {
+        state.liveZo = v05;
+        state.qc.liveZo = v05;
+      }
     }
     var r01 = await sendCommand(state, buildFrame(0x01, 0x00, 0x00, 0x00, 0x00), 280, false);
-    if (r01) {
-      state.storedZo = u16LE(r01[5], r01[6]);
-      state.qc.storedZo = state.storedZo;
+    if (r01 && r01[4] === 0x01) {
+      var v01 = u16LE(r01[5], r01[6]);
+      if (v01 > 200 && v01 < 1500) {
+        state.storedZo = v01;
+        state.qc.storedZo = v01;
+      }
     }
     var r2f = await sendCommand(state, buildFrame(0x2f, 0x08, 0x07, 0x00, 0x14), 250, false);
-    if (r2f) state.reg2f = u16LE(r2f[7], r2f[8]);
+    if (r2f && r2f[4] === 0x2f) state.reg2f = u16LE(r2f[7], r2f[8]);
     var r31 = await sendCommand(state, buildFrame(0x31, 0x00, 0x02, 0xcd, 0x00), 250, false);
-    if (r31) state.reg31 = u16LE(r31[7], r31[8]);
+    if (r31 && r31[4] === 0x31) state.reg31 = u16LE(r31[7], r31[8]);
     updateCalibrationUI(state);
   }
 
@@ -204,6 +210,10 @@
 
     while (keepReading && state.connected && !state.simulating) {
       loopCounter++;
+      if (state.pendingCalRecheck) {
+        state.pendingCalRecheck = false;
+        await readCalibrationRegisters(state);
+      }
       var turbo = isTurboPollingMode(state);
 
       if (turbo && state.modeChanged) {

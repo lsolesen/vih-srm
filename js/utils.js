@@ -46,7 +46,8 @@
   }
 
   window.onerror = function (message, source, lineno) {
-    showError('JavaScript-fejl på linje ' + lineno + ': ' + message);
+    var file = source ? String(source).split('/').pop().split('?')[0] : 'ukendt fil';
+    showError('JavaScript-fejl i ' + file + ' linje ' + lineno + ': ' + message);
   };
 
   window.SRM.utils = {

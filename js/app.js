@@ -322,7 +322,7 @@
   }
 
   function hidePreviousTestBanner(resetGraph) {
-    if (el('liveResultBanner')) hidePreviousTestBanner(true);
+    if (el('liveResultBanner')) el('liveResultBanner').style.display = 'none';
     if (el('liveResultGrid')) el('liveResultGrid').innerHTML = '';
     if (resetGraph) {
       state.graphData = [];
@@ -726,10 +726,10 @@
   el('refreshTestsBtn').addEventListener('click', renderTestsList);
   el('backupFromTestsBtn').addEventListener('click', window.SRM.exporter.exportFullBackupJson);
 
-  el('recheckCalBtn').addEventListener('click', async function () {
+  el('recheckCalBtn').addEventListener('click', function () {
     if (state.connected && !state.simulating) {
       state.calWarnDismissed = false;
-      await window.SRM.protocol.readCalibrationRegisters(state);
+      state.pendingCalRecheck = true;
     }
   });
   el('dismissCalWarnBtn').addEventListener('click', function () {
@@ -766,7 +766,7 @@
   el('startWingateBtn').addEventListener('click', function () { startPerfProtocol('WINGATE_30', 30, '30s Wingate'); });
   el('start5mBtn').addEventListener('click', function () { startPerfProtocol('ALLOUT_5M', 300, '5-min All-Out'); });
   el('abortPerfBtn').addEventListener('click', abortPerfProtocol);
-  el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(true); });
+  el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(false); });
 
   el('applyWattBtn').addEventListener('click', function () { setTargetWatts(Number(el('manualWatt').value)); });
   el('warmupBtn').addEventListener('click', function () { setTargetWatts(75); el('mStageSub').textContent = 'Opvarmning (75 W)'; });
@@ -1133,7 +1133,7 @@
           if (swRegistration.waiting) {
             showUpdateReady(swRegistration.waiting);
           } else if (!swRegistration.installing && msgEl) {
-            msgEl.textContent = 'Du kører allerede den nyeste version (v9.2.0).';
+            msgEl.textContent = 'Du kører allerede den nyeste version (v9.4.0).';
             msgEl.style.color = '#4ade80';
           }
         } catch (err) {
