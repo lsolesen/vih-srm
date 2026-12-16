@@ -21,9 +21,7 @@
       }
       rows.push(cols.join(','));
     }
-    var csv = headers.join(',') + '
-' + rows.join('
-');
+    var csv = headers.join(',') + '\n' + rows.join('\n');
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -57,99 +55,62 @@
         ? ('<HeartRateBpm><Value>' + Math.round(hr) + '</Value></HeartRateBpm>')
         : '';
 
-      tpXml.push(
-        '          <Trackpoint>
-' +
-        '            <Time>' + tIso + '</Time>
-' +
-        '            <DistanceMeters>' + distMeters.toFixed(2) + '</DistanceMeters>
-' +
-        (hrXml ? '            ' + hrXml + '
-' : '') +
-        '            <Cadence>' + cad + '</Cadence>
-' +
-        '            <Extensions>
-' +
-        '              <ns3:TPX>
-' +
-        '                <ns3:Speed>' + speedMs.toFixed(2) + '</ns3:Speed>
-' +
-        '                <ns3:Watts>' + w + '</ns3:Watts>
-' +
-        '              </ns3:TPX>
-' +
-        '            </Extensions>
-' +
+      var lines = [
+        '          <Trackpoint>',
+        '            <Time>' + tIso + '</Time>',
+        '            <DistanceMeters>' + distMeters.toFixed(2) + '</DistanceMeters>'
+      ];
+      if (hrXml) lines.push('            ' + hrXml);
+      lines.push(
+        '            <Cadence>' + cad + '</Cadence>',
+        '            <Extensions>',
+        '              <ns3:TPX>',
+        '                <ns3:Speed>' + speedMs.toFixed(2) + '</ns3:Speed>',
+        '                <ns3:Watts>' + w + '</ns3:Watts>',
+        '              </ns3:TPX>',
+        '            </Extensions>',
         '          </Trackpoint>'
       );
+      tpXml.push(lines.join('\n'));
     }
 
     var notes = escapeHtml((testObj.name || 'SRM Test') + ' | Type: ' + (testObj.testType || 'GENERAL'));
     if (testObj.summary && testObj.summary.wmax) notes += ' | Wmax: ' + testObj.summary.wmax + ' W';
 
-    var xml =
-      '<?xml version="1.0" encoding="UTF-8"?>
-' +
-      '<TrainingCenterDatabase
-' +
-      '  xsi:schemaLocation="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2 http://www.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd"
-' +
-      '  xmlns:ns5="http://www.garmin.com/xmlschemas/ActivityGoals/v1"
-' +
-      '  xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"
-' +
-      '  xmlns:ns2="http://www.garmin.com/xmlschemas/UserProfile/v2"
-' +
-      '  xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"
-' +
-      '  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-' +
-      '  <Activities>
-' +
-      '    <Activity Sport="Biking">
-' +
-      '      <Id>' + startIso + '</Id>
-' +
-      '      <Lap StartTime="' + startIso + '">
-' +
-      '        <TotalTimeSeconds>' + totalSec + '</TotalTimeSeconds>
-' +
-      '        <DistanceMeters>' + distMeters.toFixed(2) + '</DistanceMeters>
-' +
-      '        <Calories>' + Math.round((testObj.summary ? testObj.summary.totalKj : (avgW * totalSec / 1000))) + '</Calories>
-' +
-      '        <Intensity>Active</Intensity>
-' +
-      '        <TriggerMethod>Manual</TriggerMethod>
-' +
-      '        <Track>
-' +
-      tpXml.join('
-') + '
-' +
-      '        </Track>
-' +
-      '        <Extensions>
-' +
-      '          <ns3:LX>
-' +
-      '            <ns3:AvgWatts>' + avgW + '</ns3:AvgWatts>
-' +
-      '            <ns3:MaxWatts>' + maxW + '</ns3:MaxWatts>
-' +
-      '          </ns3:LX>
-' +
-      '        </Extensions>
-' +
-      '      </Lap>
-' +
-      '      <Notes>' + notes + '</Notes>
-' +
-      '    </Activity>
-' +
-      '  </Activities>
-' +
-      '</TrainingCenterDatabase>';
+    var xmlLines = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<TrainingCenterDatabase',
+      '  xsi:schemaLocation="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2 http://www.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd"',
+      '  xmlns:ns5="http://www.garmin.com/xmlschemas/ActivityGoals/v1"',
+      '  xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2"',
+      '  xmlns:ns2="http://www.garmin.com/xmlschemas/UserProfile/v2"',
+      '  xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"',
+      '  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
+      '  <Activities>',
+      '    <Activity Sport="Biking">',
+      '      <Id>' + startIso + '</Id>',
+      '      <Lap StartTime="' + startIso + '">',
+      '        <TotalTimeSeconds>' + totalSec + '</TotalTimeSeconds>',
+      '        <DistanceMeters>' + distMeters.toFixed(2) + '</DistanceMeters>',
+      '        <Calories>' + Math.round((testObj.summary ? testObj.summary.totalKj : (avgW * totalSec / 1000))) + '</Calories>',
+      '        <Intensity>Active</Intensity>',
+      '        <TriggerMethod>Manual</TriggerMethod>',
+      '        <Track>',
+      tpXml.join('\n'),
+      '        </Track>',
+      '        <Extensions>',
+      '          <ns3:LX>',
+      '            <ns3:AvgWatts>' + avgW + '</ns3:AvgWatts>',
+      '            <ns3:MaxWatts>' + maxW + '</ns3:MaxWatts>',
+      '          </ns3:LX>',
+      '        </Extensions>',
+      '      </Lap>',
+      '      <Notes>' + notes + '</Notes>',
+      '    </Activity>',
+      '  </Activities>',
+      '</TrainingCenterDatabase>'
+    ];
+    var xml = xmlLines.join('\n');
 
     var blob = new Blob([xml], { type: 'application/vnd.garmin.tcx+xml;charset=utf-8;' });
     var url = URL.createObjectURL(blob);

@@ -73,11 +73,10 @@
 
   function setStatus(connected, text) {
     state.connected = connected;
+    el('connIdleGroup').style.display = connected ? 'none' : 'inline-flex';
+    el('connActiveGroup').style.display = connected ? 'inline-flex' : 'none';
     el('statusDot').className = 'status-dot' + (connected ? ' on' : '');
     el('statusText').textContent = text;
-    el('connectBtn').disabled = connected;
-    el('simBtn').disabled = connected;
-    el('disconnectBtn').disabled = !connected;
     if (!connected) el('hzBadge').style.display = 'none';
   }
 
@@ -953,6 +952,8 @@
       addMarker();
     } else if ((e.key === 'n' || e.key === 'N') && state.stepActive) {
       advanceStepStage();
+    } else if (e.key === 'f' || e.key === 'F') {
+      document.body.classList.toggle('rider-mode');
     } else if (e.code === 'Escape' && document.body.classList.contains('rider-mode')) {
       document.body.classList.remove('rider-mode');
     }
@@ -987,10 +988,15 @@
       navigator.serviceWorker.register('./sw.js').catch(function () {});
     }
 
+    function setInstallAvailable(avail) {
+      if (el('pwaInstallSection')) el('pwaInstallSection').style.display = avail ? 'flex' : 'none';
+      if (el('installDot')) el('installDot').style.display = avail ? 'block' : 'none';
+    }
+
     window.addEventListener('beforeinstallprompt', function (e) {
       e.preventDefault();
       deferredInstallPrompt = e;
-      if (el('installPwaBtn')) el('installPwaBtn').style.display = 'inline-block';
+      setInstallAvailable(true);
     });
 
     if (el('installPwaBtn')) {
@@ -999,13 +1005,13 @@
         deferredInstallPrompt.prompt();
         await deferredInstallPrompt.userChoice;
         deferredInstallPrompt = null;
-        el('installPwaBtn').style.display = 'none';
+        setInstallAvailable(false);
       });
     }
 
     window.addEventListener('appinstalled', function () {
       deferredInstallPrompt = null;
-      if (el('installPwaBtn')) el('installPwaBtn').style.display = 'none';
+      setInstallAvailable(false);
     });
   }
 

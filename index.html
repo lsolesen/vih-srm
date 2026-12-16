@@ -18,29 +18,42 @@
   <div id="printArea"></div>
 
   <div class="container">
-    <header>
-      <div class="brand-nav">
+    <header class="topbar">
+      <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1>SRM Ergometer Lab <span style="font-size:0.76rem; color:#38bdf8; font-weight:600;">PWA</span></h1>
+          <h1>SRM Lab</h1>
         </div>
-        <nav>
+        <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
           <button id="navTestsBtn" type="button" class="nav-btn">Tests (<span id="navTestCount">0</span>)</button>
         </nav>
-        <div class="hint" style="margin:0;">
-          <span id="statusDot" class="status-dot"></span><span id="statusText">Indlæser...</span>
-          <span id="hzBadge" class="badge badge-turbo" style="display:none; margin-left:6px;">-- Hz</span>
-        </div>
       </div>
-      <div class="row">
-        <button id="installPwaBtn" type="button" class="btn-success" style="display:none;" title="Installer som lokal skrivebords-app">&#11015; Installer App</button>
-        <button id="connectBtn" type="button" class="btn-primary">Forbind (COM3)</button>
-        <button id="simBtn" type="button">Simulator</button>
-        <button id="disconnectBtn" type="button" disabled>Afbryd</button>
-        <button id="riderModeBtn" type="button" title="Stor fuldskærmsvisning til rytter">Rytter-skærm</button>
-        <button id="soundToggleBtn" type="button" class="icon-btn" title="Lyd-bip til/fra">&#128266;</button>
-        <button id="settingsBtn" type="button" class="icon-btn" title="Indstillinger &amp; Backup">&#9881;</button>
+
+      <div class="topbar-right">
+        <!-- Vises kun når IKKE forbundet -->
+        <div id="connIdleGroup" class="conn-group">
+          <button id="connectBtn" type="button" class="btn-primary">Forbind Cykel</button>
+          <button id="simBtn" type="button" class="btn-subtle" title="Kør med simulerede testdata">Sim</button>
+        </div>
+
+        <!-- Vises kun når FORBUNDET (COM3 eller Simulator) -->
+        <div id="connActiveGroup" class="conn-pill" style="display: none;">
+          <span id="statusDot" class="status-dot on"></span>
+          <span id="statusText" class="conn-text">Forbundet</span>
+          <span id="hzBadge" class="badge badge-turbo" style="display:none;">-- Hz</span>
+          <button id="disconnectBtn" type="button" class="conn-disconnect-btn" title="Afbryd forbindelse">Afbryd</button>
+        </div>
+
+        <div class="topbar-divider"></div>
+
+        <div class="tool-group">
+          <button id="riderModeBtn" type="button" class="icon-btn" title="Rytter-skærm / Fuldskærm (Genvej: F)" aria-label="Rytter-skærm">&#9974;</button>
+          <button id="soundToggleBtn" type="button" class="icon-btn" title="Lyd-bip til/fra" aria-label="Lyd til/fra">&#128266;</button>
+          <button id="settingsBtn" type="button" class="icon-btn settings-btn-wrap" title="Indstillinger, App-installation &amp; Backup" aria-label="Indstillinger">
+            &#9881;<span id="installDot" class="install-dot" style="display:none;"></span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -88,7 +101,7 @@
           </div>
         </div>
         <div class="hint" style="margin:0;">
-          Genveje: <strong>Mellemrum</strong>=Start/Stop opt. &bull; <strong>Pil Op/Ned</strong>=&plusmn;10 W &bull; <strong>N</strong>=Næste trin &bull; <strong>M</strong>=Markør
+          Genveje: <strong>Mellemrum</strong>=Start/Stop opt. &bull; <strong>Pil Op/Ned</strong>=&plusmn;10 W &bull; <strong>N</strong>=Næste trin &bull; <strong>M</strong>=Markør &bull; <strong>F</strong>=Rytter-skærm
         </div>
       </section>
 
@@ -402,6 +415,14 @@
       <div class="row" style="justify-content: space-between;">
         <h3>&#9881; Indstillinger, Kalibrering &amp; Backup</h3>
         <button id="closeSettingsBtn" type="button">&#10005;</button>
+      </div>
+
+      <div id="pwaInstallSection" class="pwa-install-box" style="display:none;">
+        <div>
+          <strong>Installer SRM Lab på PC'en</strong>
+          <div class="hint" style="margin-top:0.15rem;">Kør appen i sit eget vindue fra skrivebordet/proceslinjen – virker også offline.</div>
+        </div>
+        <button id="installPwaBtn" type="button" class="btn-success">&#11015; Installer App</button>
       </div>
 
       <div class="row">

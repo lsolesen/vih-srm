@@ -266,7 +266,7 @@
       state.qc.pollOk = 0;
       state.qc.pollFail = 0;
       state.brakeIsIdle = true;
-      setStatusFn(true, 'Forbundet (' + baudRate + ' baud)');
+      setStatusFn(true, 'COM3 • ' + baudRate);
       readLoop();
       pollErgometerLoop(state, onMetricCallback);
     } catch (err) {
@@ -302,7 +302,7 @@
     state.qc.storedZo = 455;
     state.qc.liveZo = 474;
     updateCalibrationUI(state);
-    setStatusFn(true, 'Simulator aktiv');
+    setStatusFn(true, 'Simulator');
     var t = 0;
 
     function runSimStep() {

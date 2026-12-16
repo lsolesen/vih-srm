@@ -1,4 +1,4 @@
-const CACHE_NAME = 'srm-ergometer-lab-v8.1';
+const CACHE_NAME = 'srm-ergometer-lab-v8.3';
 const ASSETS = [
   './',
   './index.html',
