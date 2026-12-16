@@ -229,17 +229,8 @@
       var r14 = await sendCommand(state, buildFrame(0x14, 0x00, 0x00, 0x00, 0x00), turbo ? 140 : 240, turbo);
       if (r14 && r14[4] === 0x14) {
         state.raw14a = u16LE(r14[5], r14[6]);
-        // SRM sender både Kadence (D0..1) og Puls (D2..3) i 1/32 fastkomma-format (værdi = BPM * 32)
-        var hrWord = u16LE(r14[7], r14[8]);
-        state.raw14bWord = hrWord;
-        var hrDiv = (el('hrDiv') ? Number(el('hrDiv').value) : 32) || 32;
-        if (hrWord >= Math.round(28 * hrDiv) && hrWord <= Math.round(245 * hrDiv)) {
-          state.raw14b = Math.round(hrWord / hrDiv);
-        } else if (hrWord >= 35 && hrWord <= 240) {
-          state.raw14b = hrWord;
-        } else {
-          state.raw14b = 0;
-        }
+        state.raw14bWord = u16LE(r14[7], r14[8]);
+        state.raw14b = 0;
       }
 
       var wattScale = Number(el('wattScale').value) || 1.0;
@@ -335,19 +326,20 @@
               state.lastErgUpdateMs = nowMs;
             }
 
-            // 3. Hvis Steady-Lock er aktiv, hold bremsen 100% i ro; ellers glid blødt mod (B_ff + iTrim)
+            // 3. Hold bremsen rolig mellem 1 Hz opdateringer og lås fast når stabil
             var maxAllowedBrake = cad < 52 ? Math.round(950 + (cad - 22) * 75) : 4095;
             if (state.ergLockedBrake > 0 && cad >= 52) {
               state.brakeLevel = Math.min(maxAllowedBrake, state.ergLockedBrake);
               el('mBrakeSub').textContent = 'ERG låst (stabil)';
-            } else {
+            } else if (hasCrankPacket || !state._ergTargetBrake) {
               var desiredBrake = Math.max(200, Math.min(maxAllowedBrake, bFeedforward + (state.ergITrim || 0)));
+              state._ergTargetBrake = desiredBrake;
               var deltaB = desiredBrake - state.brakeLevel;
-              var maxSlew = 26;
+              var maxSlew = 24;
               if (Math.abs(deltaB) > maxSlew) {
                 state.brakeLevel = Math.round(state.brakeLevel + (deltaB > 0 ? maxSlew : -maxSlew));
-              } else if (Math.abs(deltaB) >= 2) {
-                state.brakeLevel = Math.round(state.brakeLevel + 0.42 * deltaB);
+              } else if (Math.abs(deltaB) >= 3) {
+                state.brakeLevel = Math.round(state.brakeLevel + 0.35 * deltaB);
               }
               el('mBrakeSub').textContent = cad < 52 ? 'Blød opstart' : 'ERG tilpasser...';
             }

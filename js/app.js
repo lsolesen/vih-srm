@@ -178,14 +178,14 @@
       state.hrBpm = bleBpm;
       el('mHr').textContent = state.hrBpm;
       el('mHrSub').textContent = 'Bluetooth (BLE)';
-    } else if (rawHrCandidate >= 35 && rawHrCandidate <= 240) {
+    } else if (state.simulating && rawHrCandidate >= 35 && rawHrCandidate <= 240) {
       state.hrBpm = rawHrCandidate;
       el('mHr').textContent = state.hrBpm;
-      el('mHrSub').textContent = state.simulating ? 'Simuleret puls' : 'Fra SRM (5 kHz)';
+      el('mHrSub').textContent = 'Simuleret puls';
     } else {
       state.hrBpm = 0;
       el('mHr').textContent = '--';
-      el('mHrSub').textContent = bleConn ? 'BLE venter på puls...' : '5 kHz / Klik ♥ BLE';
+      el('mHrSub').textContent = bleConn ? 'BLE venter på puls...' : 'Ikke i COM3 (Se PowerControl)';
     }
 
     var weight = Math.max(30, Number(el('athleteWeight').value) || 75);
@@ -204,7 +204,7 @@
     el('raw13a').textContent = state.raw13a;
     el('raw13b').textContent = state.raw13b;
     el('raw14a').textContent = state.raw14a;
-    el('raw14b').textContent = state.raw14bWord ? (state.raw14bWord + ' (' + state.raw14b + ' BPM)') : state.raw14b;
+    el('raw14b').textContent = state.raw14bWord || 0;
 
     window.SRM.charts.updateTargetAccuracyUI(state);
     refreshTimeCard();
@@ -321,7 +321,17 @@
     };
   }
 
+  function hidePreviousTestBanner(resetGraph) {
+    if (el('liveResultBanner')) hidePreviousTestBanner(true);
+    if (el('liveResultGrid')) el('liveResultGrid').innerHTML = '';
+    if (resetGraph) {
+      state.graphData = [];
+      window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    }
+  }
+
   function startRecording(defaultPrefix, testType) {
+    hidePreviousTestBanner(true);
     if (state.recording) {
       if (testType) state.currentTestType = testType;
       return;
@@ -334,6 +344,8 @@
     state.markers = [];
     state.peakWatts = 0;
     state.best5sLive = 0;
+    if (el('mPeak')) el('mPeak').textContent = '0';
+    if (el('mPeak5sSub')) el('mPeak5sSub').textContent = 'Best 5s: 0 W';
     state.recStartTime = Date.now();
     state.lastDraftSaveMs = Date.now();
     state.recording = true;
@@ -495,6 +507,7 @@
       stopStepTest(true, el('stepPurpose').value === 'MAX');
       return;
     }
+    hidePreviousTestBanner(true);
     var startW = Number(el('stepStart').value) || 100;
     var incW = Number(el('stepInc').value) || 30;
     var durS = Math.max(5, Number(el('stepDur').value) || 180);
@@ -579,7 +592,7 @@
     el('start6sBtn').disabled = true;
     el('startWingateBtn').disabled = true;
     el('start5mBtn').disabled = true;
-    el('liveResultBanner').style.display = 'none';
+    hidePreviousTestBanner(true);
 
     function beginActualTest() {
       state.perfLeadInLeft = 0;
@@ -753,7 +766,7 @@
   el('startWingateBtn').addEventListener('click', function () { startPerfProtocol('WINGATE_30', 30, '30s Wingate'); });
   el('start5mBtn').addEventListener('click', function () { startPerfProtocol('ALLOUT_5M', 300, '5-min All-Out'); });
   el('abortPerfBtn').addEventListener('click', abortPerfProtocol);
-  el('closeLiveResultBtn').addEventListener('click', function () { el('liveResultBanner').style.display = 'none'; });
+  el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(true); });
 
   el('applyWattBtn').addEventListener('click', function () { setTargetWatts(Number(el('manualWatt').value)); });
   el('warmupBtn').addEventListener('click', function () { setTargetWatts(75); el('mStageSub').textContent = 'Opvarmning (75 W)'; });
@@ -797,6 +810,7 @@
   }
 
   el('sprintBtn').addEventListener('click', function () {
+    hidePreviousTestBanner(true);
     if (state.sprintTimer) clearInterval(state.sprintTimer);
     state.peakWatts = 0;
     el('mPeak').textContent = '0';
@@ -1119,7 +1133,7 @@
           if (swRegistration.waiting) {
             showUpdateReady(swRegistration.waiting);
           } else if (!swRegistration.installing && msgEl) {
-            msgEl.textContent = 'Du kører allerede den nyeste version (v9.1.0).';
+            msgEl.textContent = 'Du kører allerede den nyeste version (v9.2.0).';
             msgEl.style.color = '#4ade80';
           }
         } catch (err) {
