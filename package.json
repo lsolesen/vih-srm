@@ -1,0 +1,17 @@
+{
+  "name": "vih-vo2-laktat-lab",
+  "private": true,
+  "version": "1.74.0",
+  "description": "VO2max, trappetest og laktat-analyseværktøj til Vejle Idrætshøjskole (Vanilla HTML, CSS, JS)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs",
+    "tests": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "^5.4.11"
+  }
+}
