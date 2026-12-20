@@ -21,6 +21,8 @@
     targetWatts: 120,
     brakeLevel: 512,
     manualBrake: 1500,
+    freeBrake: 1850,
+    freeLapStage: 1,
     raw13a: 0,
     raw13b: 0,
     raw14a: 0,
@@ -67,10 +69,24 @@
     stepTimer: null,
 
     perfActive: false,
+    perfPhase: 'IDLE', // IDLE | COUNTDOWN | ARMED | SPRINTING | REST_COOLDOWN
     perfLeadInLeft: 0,
+    perfCountdownEndMs: 0,
+    perfLastBeepSec: 0,
     perfDurationS: 0,
     perfElapsedMs: 0,
     perfStartMs: 0,
+    perfArmedSinceMs: 0,
+    perfCooldownUntilMs: 0,
+    perfRestSec: 90,
+    perfRestEndMs: 0,
+    perfLastRestBeepSec: 0,
+    perfTargetReps: 2,
+    perfCurrentRep: 1,
+    perfTriggerW: 220,
+    perfTitlePrefix: '',
+    perfPreBuffer: [],
+    perfRepPeaks: [],
     perfTimer: null,
 
     sprintActive: false,
@@ -191,16 +207,35 @@
         }
       }
     } else if (state.perfActive) {
-      if (state.perfLeadInLeft > 0) {
-        el('mTimeLabel').textContent = 'Gør klar!';
-        el('mTime').textContent = '00:0' + state.perfLeadInLeft;
-        el('mTimeSub').textContent = 'ACCELERÉR NU!';
+      var repTag = state.perfTargetReps > 1 ? (' (' + state.perfCurrentRep + '/' + state.perfTargetReps + ')') : '';
+      if (state.perfPhase === 'COUNTDOWN') {
+        el('mTimeLabel').textContent = 'Nedtælling' + repTag;
+        el('mTime').textContent = '00:0' + Math.max(1, state.perfLeadInLeft);
+        el('mTimeSub').textContent = 'ACCELERÉR VED GO!';
+      } else if (state.perfPhase === 'ARMED') {
+        el('mTimeLabel').textContent = 'KLAR' + repTag;
+        el('mTime').textContent = 'TRÆD AN';
+        el('mTimeSub').textContent = 'Starter > ' + state.perfTriggerW + ' W (1.2s pre-buffer)';
+      } else if (state.perfPhase === 'REST_COOLDOWN') {
+        var restLeftS = Math.max(0, Math.ceil(((state.perfRestEndMs || 0) - Date.now()) / 1000));
+        var lastPk = state.perfRepPeaks.length ? ('Peak: ' + state.perfRepPeaks[state.perfRepPeaks.length - 1] + ' W • ') : '';
+        el('mTimeLabel').textContent = 'Hvilepause' + repTag;
+        if (restLeftS > 0) {
+          el('mTime').textContent = formatTime(restLeftS);
+          el('mTimeSub').textContent = lastPk + (restLeftS <= 5 ? 'Bremse sat – gør klar!' : 'Rul let i pausen');
+        } else {
+          el('mTime').textContent = 'RUL NED';
+          el('mTimeSub').textContent = lastPk + 'Sænk under ' + Math.round(state.perfTriggerW * 0.68) + ' W';
+        }
       } else {
-        var leftS = Math.max(0, Math.ceil((state.perfDurationS * 1000 - state.perfElapsedMs) / 1000));
-        el('mTimeLabel').textContent = state.currentTestType === 'ALLOUT_5M'
+        var leftMs = Math.max(0, state.perfDurationS * 1000 - state.perfElapsedMs);
+        var leftDisp = state.perfDurationS <= 35
+          ? ((leftMs / 1000).toFixed(1) + 's')
+          : formatTime(Math.ceil(leftMs / 1000));
+        el('mTimeLabel').textContent = (state.currentTestType === 'ALLOUT_5M'
           ? '5-min All-Out'
-          : (state.currentTestType === 'WINGATE_30' ? 'Wingate Rest' : '6s Sprint Rest');
-        el('mTime').textContent = formatTime(leftS);
+          : (state.currentTestType === 'WINGATE_30' ? 'Wingate' : '6s Sprint')) + repTag;
+        el('mTime').textContent = leftDisp;
         el('mTimeSub').textContent = 'Kørt: ' + (state.perfElapsedMs / 1000).toFixed(1) + 's / ' + state.perfDurationS + 's';
       }
     } else if (state.stepActive) {
@@ -319,6 +354,9 @@
     el('mPeak5sSub').textContent = 'Best 5s: ' + state.best5sLive + ' W';
     el('mBrake').textContent = state.brakeLevel;
 
+    if (state.cadence >= 45 && state.raw13b > 2200) {
+      updateLiveGearIndicator();
+    }
     el('raw13a').textContent = state.raw13a;
     el('raw13b').textContent = state.raw13b;
     el('raw14a').textContent = state.raw14a;
@@ -375,7 +413,7 @@
       raw_0x14_a: state.raw14a,
       brake_0x23: state.brakeLevel,
       comms_ok: commsOk,
-      stage: state.stepActive ? state.stepStage : (state.workoutActive ? (state.workoutBlockIdx + 1) : ''),
+      stage: state.stepActive ? state.stepStage : (state.workoutActive ? (state.workoutBlockIdx + 1) : (state.perfActive ? state.perfCurrentRep : (state.mode === 'FREE' && state.freeLapStage > 1 ? state.freeLapStage : ''))),
       marker: pendingMarker
     };
 
@@ -401,11 +439,32 @@
       el('qcShortText').textContent = 'Målinger stabile (' + state.sampleHz + ' Hz)';
     }
 
-    if (state.recording) {
+    // Under Sprint/All-Out med Auto-Start gemmes KUN de nødvendige sprint-data (+ 1.2s pre-buffer før antrit), ikke lange hvilepauser!
+    if (state.perfActive && state.perfPhase !== 'SPRINTING') {
+      state.perfPreBuffer.push(sample);
+      while (state.perfPreBuffer.length > 0 && state.perfPreBuffer[0].timestamp_ms < now - 1300) {
+        state.perfPreBuffer.shift();
+      }
+      if (state.perfPhase === 'ARMED' && (now - state.perfArmedSinceMs) >= 350) {
+        checkPerfAutoTrigger(wattsFloat, cadFloat, now);
+      } else if (state.perfPhase === 'REST_COOLDOWN' && now >= state.perfRestEndMs && now >= state.perfCooldownUntilMs) {
+        if (wattsFloat < state.perfTriggerW * 0.68) {
+          armNextPerfSprint();
+        }
+      }
+    } else if (state.recording) {
+      if (state.perfActive && state.perfRepStartSampleIdx !== undefined) {
+        if (state.wattsRaw > (state.perfCurRepPeak || 0)) state.perfCurRepPeak = state.wattsRaw;
+      }
       if (qcNow.severity !== 'ok') {
         state.qc.recWarnings++;
         for (var fi = 0; fi < qcNow.flags.length; fi++) state.qc.recFlags[qcNow.flags[fi]] = true;
         el('qcWarnCount').textContent = state.qc.recWarnings;
+      }
+      if (state.perfActive && state.perfTotalActiveOffsetMs !== undefined) {
+        // Kontinuert elapsed_s på tværs af klip, eller reel tid siden første sprint
+        sample.elapsed_s = ((now - state.recStartTime) / 1000).toFixed(2);
+        sample.step_elapsed_s = Number(((now - state.perfStartMs) / 1000).toFixed(2));
       }
       state.samples.push(sample);
       el('sampleCount').textContent = state.samples.length;
@@ -528,6 +587,7 @@
     state.currentTestType = testType || 'GENERAL';
     state.samples = [];
     state.markers = [];
+    state.freeLapStage = 1;
     state.peakWatts = 0;
     state.best5sLive = 0;
     if (el('mPeak')) el('mPeak').textContent = '0';
@@ -581,17 +641,8 @@
       return null;
     }
     if (state.perfActive) {
-      if (state.perfTimer) clearInterval(state.perfTimer);
-      state.perfTimer = null;
-      state.perfActive = false;
-      state.perfLeadInLeft = 0;
-      el('abortPerfBtn').disabled = true;
-      el('start6sBtn').disabled = false;
-      el('startWingateBtn').disabled = false;
-      el('start5mBtn').disabled = false;
-      var rPerf = state.recording ? await stopAndSaveRecording() : null;
-      refreshTimeCard();
-      return rPerf;
+      await finishPerfProtocol();
+      return null;
     }
     if (state.sprintActive) {
       if (state.sprintTimer) clearInterval(state.sprintTimer);
@@ -766,8 +817,22 @@
     if (mode !== 'ERG' && state.stepActive) stopStepTest(false, false);
     if (mode !== 'PERF' && state.perfActive) abortPerfProtocol();
 
-    el('mTarget').textContent = mode === 'ERG' ? state.targetWatts : (mode === 'MANUAL' ? ('B' + state.manualBrake) : (mode === 'PERF' ? 'MAX' : 'FRI'));
-    el('mStageSub').textContent = mode === 'ERG' ? 'Fast mål' : (mode === 'PERF' ? 'All-Out Protokol' : (mode === 'MANUAL' ? 'Fast bremse' : 'Fri Turbo'));
+    el('mTarget').textContent = mode === 'ERG'
+      ? state.targetWatts
+      : (mode === 'MANUAL' ? ('B' + state.manualBrake) : (mode === 'PERF' ? 'MAX' : 'FRI'));
+    el('mStageSub').textContent = mode === 'ERG'
+      ? 'Fast mål'
+      : (mode === 'PERF'
+        ? 'Sprint / All-Out'
+        : (mode === 'MANUAL'
+          ? 'Fast bremse'
+          : (state.freeBrake > 0 ? ('Vej-bremse B' + state.freeBrake) : 'Kun inerti (B0)')));
+    if (mode === 'FREE') {
+      state.brakeLevel = state.freeBrake;
+      el('mBrake').textContent = state.freeBrake;
+      el('mBrakeSub').textContent = state.freeBrake > 0 ? ('Fri / Vej-modstand (' + state.freeBrake + ')') : 'Fri (Kun inerti • Turbo)';
+      updateFreeRoadUI();
+    }
 
     window.SRM.charts.updateTargetAccuracyUI(state);
     refreshTimeCard();
@@ -997,95 +1062,454 @@
     }, 1000);
   }
 
+  function estimateRohloffGear(ratio) {
+    if (!ratio || ratio < 40) return null;
+    // Kalibreret mod målt F/RPM = 90.16 i Rohloff gear 10 (~13.6% gearspring pr. trin)
+    var g = 10 + Math.log(ratio / 90.16) / Math.log(1.136);
+    return Math.max(1, Math.min(14, Math.round(g)));
+  }
+
+  function predictSteadyWatts(brakeVal, rpm, ratio) {
+    var b = Math.max(0, Number(brakeVal) || 0);
+    var r = ratio || state.flyPerCadRatio || 116.0; // Standard ~Gear 12 (F/RPM ≈ 116)
+    var fly = rpm * r;
+    if (b <= 0) return Math.round(22.8 * Math.pow(fly / 8000, 1.2));
+    return Math.round(22.8 + 118.273 * Math.pow(b / 2000, 1.467) * Math.pow(fly / 8000, 1.416));
+  }
+
+  function solveBrakeForTargetWatts(targetW, rpm, ratio) {
+    var r = ratio || state.flyPerCadRatio || 116.0;
+    var fNorm = Math.max(0.55, (rpm * r) / 8000);
+    var netW = Math.max(12, targetW - 22.8);
+    var rawB = 2000 * Math.pow(netW / (118.273 * Math.pow(fNorm, 1.416)), 1 / 1.467);
+    return Math.max(500, Math.min(3950, Math.round(rawB / 25) * 25));
+  }
+
+  function updateLiveGearIndicator() {
+    var ratio = state.flyPerCadRatio;
+    if (!ratio) return;
+    var gEst = estimateRohloffGear(ratio);
+    if (el('freeGearEstBadge') && gEst) {
+      el('freeGearEstBadge').textContent = 'Gear ~' + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
+    }
+    if (state.mode === 'FREE') {
+      updateFreePowerPreviewText();
+    }
+  }
+
+  function updateFreePowerPreviewText() {
+    if (!el('freePowerPreview')) return;
+    var ratio = state.flyPerCadRatio || 116.0;
+    var gEst = estimateRohloffGear(ratio) || 12;
+    var w85 = predictSteadyWatts(state.freeBrake, 85, ratio);
+    var w95 = predictSteadyWatts(state.freeBrake, 95, ratio);
+    el('freePowerPreview').textContent = 'Gear ~' + gEst + ': ~' + w85 + ' W @ 85 RPM • ~' + w95 + ' W @ 95 RPM';
+  }
+
+  function updateFreeRoadUI() {
+    if (el('freeBrakeSlider')) el('freeBrakeSlider').value = state.freeBrake;
+    if (el('freeBrakeVal')) el('freeBrakeVal').textContent = state.freeBrake;
+    var btns = document.querySelectorAll('.freeProfileBtn');
+    for (var i = 0; i < btns.length; i++) {
+      var bVal = Number(btns[i].getAttribute('data-brake'));
+      btns[i].classList.toggle('active', bVal === state.freeBrake);
+    }
+    updateFreePowerPreviewText();
+    if (state.mode === 'FREE') {
+      el('mStageSub').textContent = state.freeBrake > 0 ? ('Vej-bremse B' + state.freeBrake) : 'Kun inerti (B0)';
+      el('mBrake').textContent = state.freeBrake;
+      state.modeChanged = true;
+    }
+  }
+
+  function getEffectivePerfBrakeForType(type) {
+    var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
+    if (loadSel === 'FREE') return 0;
+    if (loadSel === 'TORQUE') return Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
+    if (type === 'WINGATE_30') return Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
+    if (type === 'ALLOUT_5M') return Math.max(0, Math.min(4095, Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350));
+    var b6 = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
+    return Math.max(0, Math.min(4095, isNaN(b6) ? 1300 : b6));
+  }
+
+  function updatePerfControlsUI() {
+    var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
+    if (el('perfBrakeWrap')) {
+      el('perfBrakeWrap').style.opacity = (loadSel === 'FREE') ? '0.4' : '1';
+    }
+    if (el('perf6sBrakeRow')) {
+      el('perf6sBrakeRow').style.opacity = (loadSel === 'AUTO') ? '1' : '0.4';
+    }
+    if (el('perf5mBrakeRow')) {
+      el('perf5mBrakeRow').style.opacity = (loadSel === 'AUTO') ? '1' : '0.4';
+    }
+    var startSel = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
+    if (el('perfTriggerWrap')) {
+      el('perfTriggerWrap').style.display = (startSel === 'AUTO_DETECT') ? 'inline-flex' : 'none';
+    }
+  }
+
+  function calcRecommendedWingateBrake() {
+    var weightKg = Math.max(35, Math.min(160, Number(el('athleteWeight').value) || 75));
+    var recB = Math.round((1450 + weightKg * 19) / 25) * 25;
+    recB = Math.max(1800, Math.min(3950, recB));
+    if (el('perfBrakeVal')) el('perfBrakeVal').value = recB;
+    state.modeChanged = true;
+    window.SRM.storage.saveSettings();
+    updatePerfStatusText('Wingate-bremse sat til ' + recB + ' (ud fra ' + weightKg + ' kg ryttervægt).', '#fbbf24');
+  }
+
+  function calcRecommendedAlloutBrake() {
+    var ftpW = Math.max(100, Math.min(600, Number(el('ftpInput') ? el('ftpInput').value : 250) || 250));
+    var target5mW = Math.round(ftpW * 1.18); // Typisk 5-min VO2max / MAP ≈ 115-120% af FTP
+    var ratio = state.flyPerCadRatio || 116.0; // Bruger målt aktivt gear (eller Gear 12 standard)
+    var gEst = estimateRohloffGear(ratio) || 12;
+    var recB = solveBrakeForTargetWatts(target5mW, 92, ratio);
+    if (el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = recB;
+    state.modeChanged = true;
+    window.SRM.storage.saveSettings();
+    updatePerfStatusText(
+      '5-min All-Out bremse sat til ' + recB + ' (~' + target5mW + ' W ved 92 RPM i gear ~' + gEst + ' – skift frit Rohloff-gear under testen!).',
+      '#38bdf8'
+    );
+  }
+
+  function setPerfButtonsDisabled(running) {
+    el('abortPerfBtn').disabled = !running;
+    el('start6sBtn').disabled = running;
+    el('startWingateBtn').disabled = running;
+    el('start5mBtn').disabled = running;
+    if (el('skipPerfRestBtn')) {
+      var inRest = running && state.perfPhase === 'REST_COOLDOWN';
+      el('skipPerfRestBtn').style.display = inRest ? 'inline-flex' : 'none';
+    }
+    if (el('finishPerfSeriesBtn')) {
+      var canSaveEarly = running && state.perfRepPeaks && state.perfRepPeaks.length >= 1 && state.perfPhase !== 'SPRINTING';
+      el('finishPerfSeriesBtn').style.display = canSaveEarly ? 'inline-flex' : 'none';
+    }
+  }
+
+  function updatePerfStatusText(msg, color) {
+    if (!el('perfSeriesStatus')) return;
+    el('perfSeriesStatus').textContent = msg;
+    el('perfSeriesStatus').style.color = color || 'var(--muted)';
+  }
+
+  function triggerPerfSprintNow() {
+    if (!state.perfActive || state.perfPhase === 'SPRINTING') return;
+    var now = Date.now();
+    state.perfPhase = 'SPRINTING';
+    state.perfLeadInLeft = 0;
+    state.perfStartMs = now;
+    state.perfElapsedMs = 0;
+    state.perfLastBeepSec = 0;
+    state.perfCurRepPeak = state.wattsRaw || 0;
+
+    // Start optagelsen ved 1. sprint hvis den ikke allerede kører
+    if (!state.recording) {
+      var seriesTitle = state.perfTargetReps > 1
+        ? (state.perfTargetReps + 'x ' + state.perfTitlePrefix)
+        : state.perfTitlePrefix;
+      startRecording(seriesTitle, state.currentTestType);
+    }
+
+    state.perfRepStartSampleIdx = state.samples.length;
+
+    // Inkludér op til 1.2 sek pre-buffer lige før antrittet, så hele kraftopbygningen og Time-to-Peak er med!
+    if (state.perfPreBuffer && state.perfPreBuffer.length > 0) {
+      var cutoff = now - 1200;
+      var addedFirst = false;
+      for (var bi = 0; bi < state.perfPreBuffer.length; bi++) {
+        var ps = state.perfPreBuffer[bi];
+        if (ps.timestamp_ms >= cutoff) {
+          var copyS = Object.assign({}, ps);
+          copyS.stage = state.perfCurrentRep;
+          copyS.elapsed_s = ((copyS.timestamp_ms - state.recStartTime) / 1000).toFixed(2);
+          copyS.step_elapsed_s = Number(((copyS.timestamp_ms - now) / 1000).toFixed(2));
+          if (!addedFirst) {
+            copyS.marker = 'Sprint' + state.perfCurrentRep + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
+            addedFirst = true;
+          }
+          state.samples.push(copyS);
+        }
+      }
+      el('sampleCount').textContent = state.samples.length;
+    } else {
+      state._pendingMarkerLabel = 'Sprint' + state.perfCurrentRep + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
+    }
+    state.perfPreBuffer = [];
+
+    var shortMk = 'S' + state.perfCurrentRep;
+    state.markers.push({
+      elapsed_s: Math.max(0, (now - state.recStartTime) / 1000).toFixed(1),
+      label: 'Sprint' + state.perfCurrentRep,
+      watts: state.wattsRaw,
+      stage: state.perfCurrentRep
+    });
+    if (el('markerCount')) el('markerCount').textContent = state.markers.length;
+    if (state.graphData.length > 0) state.graphData[state.graphData.length - 1].marker = shortMk;
+
+    playBeep(1200, 280, 'square');
+    setPerfButtonsDisabled(true);
+    var repInfo = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + ' af ' + state.perfTargetReps) : state.perfTitlePrefix;
+    updatePerfStatusText('⚡ ' + repInfo + ' IGANG – GIV ALT! (' + state.perfDurationS + ' sek)', '#4ade80');
+    refreshTimeCard();
+  }
+
+  function checkPerfAutoTrigger(wattsFloat, cadFloat, nowMs) {
+    if (state.perfPhase !== 'ARMED') return;
+    var trigW = state.perfTriggerW || 220;
+    // Beregn kort baseline fra de ældste punkter i preBuffer (>450ms gamle) for også at fange eksplosivt antrit fra lav watt
+    var baseW = 0, baseCad = 0, bCnt = 0;
+    for (var i = 0; i < state.perfPreBuffer.length; i++) {
+      var s = state.perfPreBuffer[i];
+      if (nowMs - s.timestamp_ms >= 450) {
+        baseW += Number(s.watts) || 0;
+        baseCad += Number(s.cadence_est) || 0;
+        bCnt++;
+      }
+    }
+    var avgBaseW = bCnt > 0 ? (baseW / bCnt) : wattsFloat;
+    var avgBaseCad = bCnt > 0 ? (baseCad / bCnt) : cadFloat;
+
+    var hitAbsolute = wattsFloat >= trigW;
+    var hitExplosiveJump = (bCnt >= 3) && (wattsFloat >= Math.max(150, trigW * 0.75)) &&
+      ((wattsFloat - avgBaseW) >= 115) && ((cadFloat - avgBaseCad) >= 8);
+
+    if (hitAbsolute || hitExplosiveJump) {
+      triggerPerfSprintNow();
+    }
+  }
+
+  function armNextPerfSprint() {
+    state.perfPhase = 'ARMED';
+    state.perfArmedSinceMs = Date.now();
+    state.perfRestEndMs = 0;
+    state.perfPreBuffer = [];
+    state.perfElapsedMs = 0;
+    state.modeChanged = true;
+    var targetBrk = getEffectivePerfBrakeForType(state.currentTestType);
+    state.brakeLevel = targetBrk;
+    el('mBrake').textContent = targetBrk;
+    playBeep(880, 150, 'sine');
+    setPerfButtonsDisabled(true);
+    var repLbl = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + '/' + state.perfTargetReps) : state.perfTitlePrefix;
+    var brkTxt = targetBrk > 0 ? (' • Bremse ' + targetBrk) : ' • Fri bremse (0)';
+    var gearHint = state.currentTestType === 'ALLOUT_5M'
+      ? ' – styr kadence og Rohloff-gear frit under hele 5-min testen!'
+      : (' – rul roligt og træd maks an når du er klar (> ' + state.perfTriggerW + ' W)!');
+    updatePerfStatusText('🟢 KLAR til ' + repLbl + brkTxt + gearHint, '#4ade80');
+    refreshTimeCard();
+  }
+
+  function beginPerfCountdown() {
+    state.perfPhase = 'COUNTDOWN';
+    state.perfCountdownEndMs = Date.now() + 3000;
+    state.perfLeadInLeft = 3;
+    state.perfPreBuffer = [];
+    state.modeChanged = true;
+    playBeep(700, 130, 'sine');
+    setPerfButtonsDisabled(true);
+    var repLbl = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + '/' + state.perfTargetReps) : state.perfTitlePrefix;
+    updatePerfStatusText('⏳ Nedtælling til ' + repLbl + ': 3...', '#fbbf24');
+    refreshTimeCard();
+  }
+
   function startPerfProtocol(type, durationSec, titlePrefix) {
     if (state.workoutActive) stopWorkout(false);
     if (state.stepActive) stopStepTest(false, false);
-    if (state.perfActive) abortPerfProtocol();
+    if (state.perfActive) abortPerfProtocol(false);
+
+    state.currentTestType = type;
     applyMode('PERF');
     state.modeChanged = true;
 
-    var withLeadIn = el('leadInCheck').checked;
+    var targetBrk = getEffectivePerfBrakeForType(type);
+    state.brakeLevel = targetBrk;
+    el('mBrake').textContent = targetBrk;
+    el('mBrakeSub').textContent = targetBrk > 0 ? ('Fast test-bremse (' + targetBrk + ')') : 'Fri (Kun inerti • Turbo)';
+    el('mStageSub').textContent = targetBrk > 0 ? ('Bremse ' + targetBrk + ' + Gear') : 'Kun inerti (B0)';
+
+    var reps = type === 'ALLOUT_5M' ? 1 : Math.max(1, Math.min(20, Math.round(Number(el('perfTargetReps').value) || 2)));
+    var restSec = el('perfRestSec') ? Math.max(0, Math.min(600, Math.round(Number(el('perfRestSec').value) || 0))) : 90;
+    var trigW = Math.max(80, Math.min(900, Math.round(Number(el('perfTriggerW').value) || 220)));
+    var startMode = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
+
     state.perfActive = true;
-    state.currentTestType = type;
     state.perfDurationS = durationSec;
+    state.perfTitlePrefix = titlePrefix;
+    state.perfTargetReps = reps;
+    state.perfRestSec = restSec;
+    state.perfRestEndMs = 0;
+    state.perfLastRestBeepSec = 0;
+    state.perfCurrentRep = 1;
+    state.perfTriggerW = trigW;
     state.perfElapsedMs = 0;
-    state.perfLeadInLeft = withLeadIn ? 3 : 0;
+    state.perfPreBuffer = [];
+    state.perfRepPeaks = [];
+    state.perfCurRepPeak = 0;
+    state.perfTotalActiveOffsetMs = 0;
 
-    el('abortPerfBtn').disabled = false;
-    el('start6sBtn').disabled = true;
-    el('startWingateBtn').disabled = true;
-    el('start5mBtn').disabled = true;
-    hidePreviousTestBanner(true);
-
-    function beginActualTest() {
-      state.perfLeadInLeft = 0;
-      state.perfStartMs = Date.now();
-      playBeep(1200, 320, 'square');
-      if (state.recording) {
-        state.samples = [];
-        state.recStartTime = Date.now();
-      }
-      startRecording(titlePrefix, type);
+    if (state.recording) {
+      state.recording = false;
     }
+    hidePreviousTestBanner(true);
+    setPerfButtonsDisabled(true);
 
-    if (state.perfLeadInLeft > 0) {
-      playBeep(700, 120, 'sine');
-      refreshTimeCard();
+    if (startMode === 'AUTO_DETECT') {
+      armNextPerfSprint();
+    } else if (startMode === 'COUNTDOWN_3S') {
+      beginPerfCountdown();
     } else {
-      beginActualTest();
+      triggerPerfSprintNow();
     }
 
     state.perfTimer = setInterval(function () {
-      if (state.perfLeadInLeft > 0) {
-        state.perfLeadInLeft--;
-        if (state.perfLeadInLeft > 0) {
-          playBeep(700, 120, 'sine');
+      if (!state.perfActive) return;
+      var now = Date.now();
+
+      if (state.perfPhase === 'COUNTDOWN') {
+        var remMs = state.perfCountdownEndMs - now;
+        if (remMs <= 0) {
+          triggerPerfSprintNow();
+          return;
+        }
+        var ceilSec = Math.ceil(remMs / 1000);
+        if (ceilSec !== state.perfLeadInLeft) {
+          state.perfLeadInLeft = ceilSec;
+          playBeep(700, 130, 'sine');
+          updatePerfStatusText('⏳ Nedtælling: ' + ceilSec + '...', '#fbbf24');
           refreshTimeCard();
-        } else {
-          beginActualTest();
         }
         return;
       }
 
-      state.perfElapsedMs = Date.now() - state.perfStartMs;
-      var remS = Math.ceil((state.perfDurationS * 1000 - state.perfElapsedMs) / 1000);
-      if (remS <= 3 && remS > 0 && (state.perfElapsedMs % 1000) < 120) {
-        playBeep(820, 70, 'sine');
+      if (state.perfPhase === 'REST_COOLDOWN') {
+        var restRemMs = (state.perfRestEndMs || 0) - now;
+        var restRemS = Math.max(0, Math.ceil(restRemMs / 1000));
+        if (restRemS === 10 && state.perfLastRestBeepSec !== 10) {
+          state.perfLastRestBeepSec = 10;
+          playBeep(660, 110, 'sine');
+        } else if (restRemS === 5 && state.perfLastRestBeepSec !== 5) {
+          state.perfLastRestBeepSec = 5;
+          state.modeChanged = true; // Sæt test-bremsen tilbage på plads 5 sek før næste sprint!
+          playBeep(740, 110, 'sine');
+        }
+        if (restRemMs <= 0 && now >= state.perfCooldownUntilMs) {
+          // Når hvile-timeren er udløbet og rytteren ikke træder hårdt, armeres næste sprint automatisk
+          if ((state.wattsRaw || 0) < state.perfTriggerW * 0.72) {
+            var sm = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
+            if (sm === 'COUNTDOWN_3S' && state.perfRestSec >= 10) {
+              beginPerfCountdown();
+            } else {
+              armNextPerfSprint();
+            }
+            return;
+          }
+        }
+        refreshTimeCard();
+        return;
       }
-      refreshTimeCard();
 
-      if (state.perfElapsedMs >= state.perfDurationS * 1000) {
-        finishPerfProtocol();
+      if (state.perfPhase === 'SPRINTING') {
+        state.perfElapsedMs = now - state.perfStartMs;
+        var remSprintS = Math.ceil((state.perfDurationS * 1000 - state.perfElapsedMs) / 1000);
+        if (remSprintS <= 3 && remSprintS > 0 && remSprintS !== state.perfLastBeepSec) {
+          state.perfLastBeepSec = remSprintS;
+          playBeep(840, 75, 'sine');
+        }
+        refreshTimeCard();
+
+        if (state.perfElapsedMs >= state.perfDurationS * 1000) {
+          completeCurrentPerfRep();
+        }
       }
-    }, 100);
+    }, 50);
+  }
+
+  async function completeCurrentPerfRep() {
+    var finishedPeak = state.perfCurRepPeak || state.peakWatts || 0;
+    state.perfRepPeaks.push(finishedPeak);
+
+    if (state.perfCurrentRep < state.perfTargetReps) {
+      playBeep(620, 200, 'triangle');
+      setTimeout(function () { playBeep(820, 180, 'triangle'); }, 220);
+
+      var doneRep = state.perfCurrentRep;
+      state.perfCurrentRep++;
+      state.perfPhase = 'REST_COOLDOWN';
+      var now = Date.now();
+      state.perfCooldownUntilMs = now + 3500;
+      state.perfRestEndMs = state.perfRestSec > 0 ? (now + state.perfRestSec * 1000) : (now + 3500);
+      state.perfLastRestBeepSec = 0;
+      state.perfPreBuffer = [];
+      state.modeChanged = true;
+      setPerfButtonsDisabled(true);
+
+      var pauseInfo = state.perfRestSec > 0
+        ? ('Hvile-timer ' + formatTime(state.perfRestSec) + ' (eller klik "Klar nu")')
+        : 'Rul roligt – klargør straks næste sprint';
+      updatePerfStatusText(
+        '✓ Sprint ' + doneRep + '/' + state.perfTargetReps + ' gemt (Peak ' + finishedPeak + ' W) • ' + pauseInfo,
+        '#38bdf8'
+      );
+      refreshTimeCard();
+      return;
+    }
+
+    await finishPerfProtocol();
   }
 
   async function finishPerfProtocol() {
     if (state.perfTimer) clearInterval(state.perfTimer);
     state.perfTimer = null;
     state.perfActive = false;
+    state.perfPhase = 'IDLE';
+    state.perfLeadInLeft = 0;
+    state.perfPreBuffer = [];
     playBeep(540, 450, 'triangle');
 
-    el('abortPerfBtn').disabled = true;
-    el('start6sBtn').disabled = false;
-    el('startWingateBtn').disabled = false;
-    el('start5mBtn').disabled = false;
-
+    setPerfButtonsDisabled(false);
     state.modeChanged = true;
-    await stopAndSaveRecording();
+
+    if (state.recording && state.samples.length > 0) {
+      if (state.perfRepPeaks.length > 1) {
+        state.currentTestName = state.perfRepPeaks.length + 'x ' + state.perfTitlePrefix + ' ' + new Date().toLocaleString('da-DK');
+      }
+      await stopAndSaveRecording();
+      updatePerfStatusText('✓ Serie færdig og gemt (' + Math.max(1, state.perfRepPeaks.length) + ' sprint' + (state.perfRepPeaks.length > 1 ? 'er' : '') + ').', '#4ade80');
+    } else {
+      updatePerfStatusText('Klar til ny sprint-test.', 'var(--muted)');
+    }
     refreshTimeCard();
   }
 
-  function abortPerfProtocol() {
+  function abortPerfProtocol(saveIfCompletedReps) {
     if (state.perfTimer) clearInterval(state.perfTimer);
     state.perfTimer = null;
+    var hadCompletedReps = state.perfRepPeaks && state.perfRepPeaks.length > 0;
     state.perfActive = false;
+    state.perfPhase = 'IDLE';
     state.perfLeadInLeft = 0;
-    el('abortPerfBtn').disabled = true;
-    el('start6sBtn').disabled = false;
-    el('startWingateBtn').disabled = false;
-    el('start5mBtn').disabled = false;
-    if (state.recording) stopAndSaveRecording();
+    state.perfPreBuffer = [];
+    setPerfButtonsDisabled(false);
+
+    if (saveIfCompletedReps && hadCompletedReps && state.recording && state.samples.length > 0) {
+      state.currentTestName = state.perfRepPeaks.length + 'x ' + state.perfTitlePrefix + ' ' + new Date().toLocaleString('da-DK');
+      stopAndSaveRecording();
+      updatePerfStatusText('✓ Afsluttet og gemt ' + state.perfRepPeaks.length + ' gennemført(e) sprint(er).', '#4ade80');
+    } else {
+      if (state.recording) {
+        state.recording = false;
+        syncWakeLock();
+        el('recStartBtn').disabled = false;
+        el('recStopBtn').disabled = true;
+        el('recStateHint').textContent = '(Afbrudt)';
+        el('recStateHint').style.color = 'var(--muted)';
+        window.SRM.storage.clearActiveDraft();
+      }
+      updatePerfStatusText('Test afbrudt.', 'var(--muted)');
+    }
     refreshTimeCard();
   }
 
@@ -1565,15 +1989,75 @@
   el('workoutNextBtn').addEventListener('click', advanceWorkoutBlock);
 
   el('perfLoadMode').addEventListener('change', function () {
-    el('perfBrakeVal').style.display = el('perfLoadMode').value === 'TORQUE' ? 'inline-block' : 'none';
+    if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
+  updatePerfControlsUI();
+  updateFreeRoadUI();
     state.modeChanged = true;
+    window.SRM.storage.saveSettings();
   });
-  el('perfBrakeVal').addEventListener('change', function () { state.modeChanged = true; });
+  el('perfBrakeVal').addEventListener('change', function () {
+    state.modeChanged = true;
+    window.SRM.storage.saveSettings();
+  });
+  if (el('calcWingateBrakeBtn')) {
+    el('calcWingateBrakeBtn').addEventListener('click', calcRecommendedWingateBrake);
+  }
+  if (el('calcAlloutBrakeBtn')) {
+    el('calcAlloutBrakeBtn').addEventListener('click', calcRecommendedAlloutBrake);
+  }
+  if (el('perfAlloutBrakeVal')) {
+    el('perfAlloutBrakeVal').addEventListener('change', function () {
+      state.modeChanged = true;
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('perf6sBrakeVal')) {
+    el('perf6sBrakeVal').addEventListener('change', function () {
+      state.modeChanged = true;
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('zero6sBrakeBtn')) {
+    el('zero6sBrakeBtn').addEventListener('click', function () {
+      var cur6 = Number(el('perf6sBrakeVal').value) || 0;
+      el('perf6sBrakeVal').value = cur6 > 0 ? 0 : 1300;
+      state.modeChanged = true;
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('perfStartMode')) {
+    el('perfStartMode').addEventListener('change', function () {
+      if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
+  updatePerfControlsUI();
+  updateFreeRoadUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('perfTargetReps')) {
+    el('perfTargetReps').addEventListener('change', window.SRM.storage.saveSettings);
+  }
+  if (el('perfRestSec')) {
+    el('perfRestSec').addEventListener('change', window.SRM.storage.saveSettings);
+  }
+  if (el('perfTriggerW')) {
+    el('perfTriggerW').addEventListener('change', window.SRM.storage.saveSettings);
+  }
 
   el('start6sBtn').addEventListener('click', function () { startPerfProtocol('PEAK_6S', 6, '6s Peak Power'); });
   el('startWingateBtn').addEventListener('click', function () { startPerfProtocol('WINGATE_30', 30, '30s Wingate'); });
   el('start5mBtn').addEventListener('click', function () { startPerfProtocol('ALLOUT_5M', 300, '5-min All-Out'); });
-  el('abortPerfBtn').addEventListener('click', abortPerfProtocol);
+  if (el('skipPerfRestBtn')) {
+    el('skipPerfRestBtn').addEventListener('click', function () {
+      if (!state.perfActive || state.perfPhase !== 'REST_COOLDOWN') return;
+      var sm = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
+      if (sm === 'COUNTDOWN_3S') beginPerfCountdown();
+      else armNextPerfSprint();
+    });
+  }
+  if (el('finishPerfSeriesBtn')) {
+    el('finishPerfSeriesBtn').addEventListener('click', function () { finishPerfProtocol(); });
+  }
+  el('abortPerfBtn').addEventListener('click', function () { abortPerfProtocol(false); });
   el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(false); });
 
   el('applyWattBtn').addEventListener('click', function () {
@@ -1633,27 +2117,86 @@
     });
   }
 
+  if (el('freeBrakeSlider')) {
+    el('freeBrakeSlider').addEventListener('input', function (e) {
+      state.freeBrake = Math.max(0, Math.min(4095, Number(e.target.value) || 0));
+      updateFreeRoadUI();
+    });
+    el('freeBrakeSlider').addEventListener('change', function () {
+      window.SRM.storage.saveSettings();
+    });
+  }
+  var freeProfBtns = document.querySelectorAll('.freeProfileBtn');
+  for (var fp = 0; fp < freeProfBtns.length; fp++) {
+    freeProfBtns[fp].addEventListener('click', function () {
+      state.freeBrake = Math.max(0, Math.min(4095, Number(this.getAttribute('data-brake')) || 0));
+      updateFreeRoadUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('calcFreeRoadBrakeBtn')) {
+    el('calcFreeRoadBrakeBtn').addEventListener('click', function () {
+      var ftpW = Math.max(100, Math.min(600, Number(el('ftpInput') ? el('ftpInput').value : 250) || 250));
+      var ratio = state.flyPerCadRatio || 116.0;
+      state.freeBrake = solveBrakeForTargetWatts(Math.round(ftpW * 0.82), 88, ratio);
+      updateFreeRoadUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('freeLapBtn')) {
+    el('freeLapBtn').addEventListener('click', function () {
+      if (!state.recording) {
+        startRecording('Fri Træning', 'GENERAL');
+      } else {
+        state.freeLapStage = (state.freeLapStage || 1) + 1;
+        addMarker('Omgang' + state.freeLapStage);
+      }
+      el('sprintCountdown').textContent = 'Omgang #' + (state.freeLapStage || 1);
+    });
+  }
+
   el('sprintBtn').addEventListener('click', function () {
-    hidePreviousTestBanner(true);
+    if (state.sprintActive) {
+      clearInterval(state.sprintTimer);
+      state.sprintTimer = null;
+      state.sprintActive = false;
+      el('sprintBtn').textContent = 'Start Interval-ur';
+      el('sprintBtn').className = 'btn-primary';
+      el('sprintCountdown').textContent = 'Stoppet';
+      refreshTimeCard();
+      return;
+    }
+    hidePreviousTestBanner(false);
     if (state.sprintTimer) clearInterval(state.sprintTimer);
-    state.peakWatts = 0;
-    el('mPeak').textContent = '0';
-    var total = Math.max(5, Number(el('sprintSecInput').value) || 15);
+    if (state.recording) {
+      state.freeLapStage = (state.freeLapStage || 1) + 1;
+      addMarker('Int' + state.freeLapStage);
+    }
+    var total = Math.max(5, Number(el('sprintSecInput').value) || 30);
     state.sprintTotalS = total;
     state.sprintLeftS = total;
     state.sprintActive = true;
+    el('sprintBtn').textContent = 'Stop Ur';
+    el('sprintBtn').className = 'btn-danger';
     playBeep(1000, 200, 'square');
-    el('sprintCountdown').textContent = state.sprintLeftS + 's';
+    el('sprintCountdown').textContent = formatTime(state.sprintLeftS);
     refreshTimeCard();
     state.sprintTimer = setInterval(function () {
       state.sprintLeftS--;
       if (state.sprintLeftS > 0) {
-        el('sprintCountdown').textContent = state.sprintLeftS + 's';
+        if (state.sprintLeftS <= 3) playBeep(820, 70, 'sine');
+        el('sprintCountdown').textContent = formatTime(state.sprintLeftS);
       } else {
         el('sprintCountdown').textContent = 'FÆRDIG!';
         state.sprintActive = false;
+        el('sprintBtn').textContent = 'Start Interval-ur';
+        el('sprintBtn').className = 'btn-primary';
         clearInterval(state.sprintTimer);
         state.sprintTimer = null;
+        if (state.recording) {
+          state.freeLapStage = (state.freeLapStage || 1) + 1;
+          addMarker('Pause' + state.freeLapStage);
+        }
         playBeep(540, 350, 'triangle');
       }
       refreshTimeCard();
@@ -1844,12 +2387,32 @@
       e.preventDefault();
       if (state.recording || state.stepActive || state.workoutActive || state.perfActive) stopUserSessionAndSave();
       else startRecording('Test', 'GENERAL');
-    } else if (e.code === 'ArrowUp' && state.mode === 'ERG') {
+    } else if (e.code === 'ArrowUp' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL')) {
       e.preventDefault();
-      setTargetWatts(state.targetWatts + 10);
-    } else if (e.code === 'ArrowDown' && state.mode === 'ERG') {
+      if (state.mode === 'ERG') {
+        setTargetWatts(state.targetWatts + 10);
+      } else if (state.mode === 'FREE') {
+        state.freeBrake = Math.min(4095, (state.freeBrake || 0) + 100);
+        updateFreeRoadUI();
+        window.SRM.storage.saveSettings();
+      } else {
+        state.manualBrake = Math.min(4095, (state.manualBrake || 0) + 100);
+        el('manualBrakeSlider').value = state.manualBrake;
+        el('manualBrakeVal').textContent = state.manualBrake;
+      }
+    } else if (e.code === 'ArrowDown' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL')) {
       e.preventDefault();
-      setTargetWatts(state.targetWatts - 10);
+      if (state.mode === 'ERG') {
+        setTargetWatts(state.targetWatts - 10);
+      } else if (state.mode === 'FREE') {
+        state.freeBrake = Math.max(0, (state.freeBrake || 0) - 100);
+        updateFreeRoadUI();
+        window.SRM.storage.saveSettings();
+      } else {
+        state.manualBrake = Math.max(0, (state.manualBrake || 0) - 100);
+        el('manualBrakeSlider').value = state.manualBrake;
+        el('manualBrakeVal').textContent = state.manualBrake;
+      }
     } else if ((e.key === 'm' || e.key === 'M') && (state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive)) {
       addMarker();
     } else if ((e.key === 'n' || e.key === 'N') && state.stepActive) {
@@ -1888,6 +2451,9 @@
   window.SRM.storage.loadSettings();
   applyAppearanceUI();
   applyShowHrUI();
+  if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
+  updatePerfControlsUI();
+  updateFreeRoadUI();
   el('exhaustStopWrap').style.opacity = el('stepPurpose').value === 'MAX' ? '1' : '0.45';
   setStatus(false, 'Klar – ikke forbundet');
   updateErgLockButtonUI(false);
@@ -1898,7 +2464,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.16.0',
+      appVersion: '9.18.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });

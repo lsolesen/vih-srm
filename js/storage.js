@@ -29,6 +29,15 @@
       if (saved.theme) document.documentElement.setAttribute('data-theme', saved.theme);
       if (saved.skin) document.documentElement.setAttribute('data-skin', saved.skin);
       if (saved.brandName && el('brandNameInput')) el('brandNameInput').value = saved.brandName;
+      if (saved.perfLoadMode && el('perfLoadMode')) el('perfLoadMode').value = saved.perfLoadMode;
+      if (saved.perfBrakeVal && el('perfBrakeVal')) el('perfBrakeVal').value = saved.perfBrakeVal;
+      if (saved.perf6sBrakeVal !== undefined && el('perf6sBrakeVal')) el('perf6sBrakeVal').value = saved.perf6sBrakeVal;
+      if (saved.perfAlloutBrakeVal && el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = saved.perfAlloutBrakeVal;
+      if (saved.perfStartMode && el('perfStartMode')) el('perfStartMode').value = saved.perfStartMode;
+      if (saved.perfTargetRepsV18 && el('perfTargetReps')) el('perfTargetReps').value = saved.perfTargetRepsV18;
+      if (saved.perfRestSec !== undefined && el('perfRestSec')) el('perfRestSec').value = saved.perfRestSec;
+      if (saved.perfTriggerW && el('perfTriggerW')) el('perfTriggerW').value = saved.perfTriggerW;
+      if (saved.freeBrake !== undefined && el('freeBrakeSlider')) el('freeBrakeSlider').value = saved.freeBrake;
       if (saved.soundEnabled !== undefined) {
         window.SRM.audio.setEnabled(saved.soundEnabled);
         if (el('soundToggleBtn')) {
@@ -53,6 +62,15 @@
         theme: document.documentElement.getAttribute('data-theme') || 'dark',
         skin: document.documentElement.getAttribute('data-skin') || 'lab',
         brandName: el('brandNameInput') ? el('brandNameInput').value.trim() : 'SRM Lab',
+        perfLoadMode: el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO',
+        perfBrakeVal: el('perfBrakeVal') ? el('perfBrakeVal').value : '2850',
+        perf6sBrakeVal: el('perf6sBrakeVal') ? el('perf6sBrakeVal').value : '1300',
+        perfAlloutBrakeVal: el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : '2350',
+        perfStartMode: el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT',
+        perfTargetRepsV18: el('perfTargetReps') ? el('perfTargetReps').value : '2',
+        perfRestSec: el('perfRestSec') ? el('perfRestSec').value : '90',
+        perfTriggerW: el('perfTriggerW') ? el('perfTriggerW').value : '220',
+        freeBrake: el('freeBrakeSlider') ? el('freeBrakeSlider').value : '1850',
         soundEnabled: window.SRM.audio.isEnabled()
       }));
     } catch (e) {}

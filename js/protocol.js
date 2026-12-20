@@ -264,17 +264,65 @@
       }
       var turbo = isTurboPollingMode(state);
 
-      if (turbo && state.modeChanged) {
+      if (turbo) {
+        var desiredTurboBrake = 0;
+        var turboSubText = 'Fri (Kun inerti • Turbo)';
+
+        if (state.mode === 'FREE') {
+          desiredTurboBrake = Math.max(0, Math.min(4095, Math.round(Number(state.freeBrake) || 0)));
+          turboSubText = desiredTurboBrake > 0
+            ? ('Fri / Vej-modstand (' + desiredTurboBrake + ')')
+            : 'Fri (Kun inerti • Turbo)';
+        } else if (state.mode === 'PERF') {
+          var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
+          if (loadSel === 'FREE') {
+            desiredTurboBrake = 0;
+            turboSubText = 'Fri bremse = 0 (Turbo)';
+          } else if (loadSel === 'TORQUE') {
+            desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
+            turboSubText = 'Fast test-bremse (' + desiredTurboBrake + ')';
+          } else {
+            // Smart AUTO pr. testtype
+            if (state.currentTestType === 'WINGATE_30') {
+              desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
+              turboSubText = 'Fast Wingate-bremse (' + desiredTurboBrake + ')';
+            } else if (state.currentTestType === 'ALLOUT_5M') {
+              desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350));
+              turboSubText = '5m All-Out bremse (' + desiredTurboBrake + ')';
+            } else {
+              var b6 = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
+              desiredTurboBrake = Math.max(0, Math.min(4095, isNaN(b6) ? 1300 : b6));
+              turboSubText = desiredTurboBrake > 0
+                ? ('6s Basis-bremse (' + desiredTurboBrake + ')')
+                : 'Fri (Kun inerti • Turbo)';
+            }
+          }
+
+          // Under hvilepause mellem gentagne sprinter sænkes en tung bremse automatisk til let rullemodstand (1050),
+          // og sættes op på fuld test-bremse igen de sidste 5 sek før næste sprint armeres!
+          if (state.perfActive && state.perfPhase === 'REST_COOLDOWN' && desiredTurboBrake > 1100) {
+            var msToArm = (state.perfRestEndMs || 0) - Date.now();
+            if (msToArm > 5000) {
+              desiredTurboBrake = 1050;
+              turboSubText = 'Pause-rul (lette ben • 1050)';
+            } else {
+              turboSubText = 'Gør klar – bremse sat (' + desiredTurboBrake + ')';
+            }
+          }
+        }
+
+        var turboActive = desiredTurboBrake > 0;
+        var turboLevelToSend = turboActive ? desiredTurboBrake : 0;
+        var needTurboBrakeSync = Boolean(state.modeChanged) ||
+          (turboLevelToSend !== state._lastSentBrakeLevel) ||
+          (turboActive !== state._lastSentBrakeActive) ||
+          (turboActive && (Date.now() - (state._lastSentBrakeMs || 0)) >= 1400);
+
         state.modeChanged = false;
-        if (state.mode === 'PERF' && el('perfLoadMode').value === 'TORQUE') {
-          var fixedB = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2600));
-          state.brakeLevel = fixedB;
-          el('mBrakeSub').textContent = 'Fast Wingate-bremse';
-          await sendBrakeSmart(state, fixedB, true, true);
-        } else {
-          state.brakeLevel = 0;
-          el('mBrakeSub').textContent = 'Slået fra (Turbo)';
-          await sendBrakeSmart(state, 0, false, true);
+        state.brakeLevel = turboLevelToSend;
+        el('mBrakeSub').textContent = turboSubText;
+        if (needTurboBrakeSync) {
+          await sendBrakeSmart(state, turboLevelToSend, turboActive, true);
         }
       }
 
@@ -295,6 +343,12 @@
       var cadDiv = Number(el('cadDiv').value) || 32;
       var watts = state.raw13a * wattScale;
       var cad = state.raw14a > 0 ? (state.raw14a / cadDiv) : 0;
+      if (state.raw13b > 2200 && cad >= 45 && (turbo || state.mode !== 'ERG')) {
+        var liveRatio = Math.max(55, Math.min(185, state.raw13b / cad));
+        state.flyPerCadRatio = state.flyPerCadRatio
+          ? (state.flyPerCadRatio * 0.80 + liveRatio * 0.20)
+          : liveRatio;
+      }
 
       var forceBrakeSync = Boolean(state.modeChanged);
       if (!turbo) {
@@ -602,35 +656,62 @@
         w = Math.max(0, state.manualBrake * 0.0894 - 11.5 + Math.sin(t) * 6);
         state.brakeLevel = state.manualBrake;
       } else if (state.mode === 'PERF') {
-        if (state.perfActive && state.perfLeadInLeft === 0) {
+        var simLoadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
+        var simB = 0;
+        if (simLoadSel === 'TORQUE') {
+          simB = Number(el('perfBrakeVal').value) || 2850;
+        } else if (simLoadSel === 'AUTO') {
+          if (state.currentTestType === 'WINGATE_30') simB = Number(el('perfBrakeVal').value) || 2850;
+          else if (state.currentTestType === 'ALLOUT_5M') simB = Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350;
+          else simB = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
+        }
+        if (state.perfActive && state.perfPhase === 'REST_COOLDOWN' && simB > 1100 && ((state.perfRestEndMs || 0) - Date.now()) > 5000) {
+          simB = 1050;
+        }
+        state.brakeLevel = simB;
+        if (state.perfActive && state.perfPhase === 'SPRINTING') {
           var sec = state.perfElapsedMs / 1000;
           if (state.currentTestType === 'WINGATE_30') {
-            cad = Math.round(138 - sec * 1.2);
+            cad = Math.round(134 - sec * 1.15);
             var peakSim = 980;
-            w = sec < 2.2 ? (350 + (sec / 2.2) * (peakSim - 350)) : (peakSim * Math.exp(-0.016 * (sec - 2.2))) + (Math.random() - 0.5) * 18;
+            w = sec < 2.2 ? (360 + (sec / 2.2) * (peakSim - 360)) : (peakSim * Math.exp(-0.016 * (sec - 2.2))) + (Math.random() - 0.5) * 18;
           } else if (state.currentTestType === 'PEAK_6S') {
             cad = Math.round(145 + Math.sin(sec) * 6);
-            w = sec < 1.6 ? (450 + (sec / 1.6) * 680) : (1130 - (sec - 1.6) * 22) + (Math.random() - 0.5) * 20;
+            w = sec < 1.5 ? (480 + (sec / 1.5) * 660) : (1140 - (sec - 1.5) * 24) + (Math.random() - 0.5) * 20;
           } else {
-            cad = 96 + Math.sin(sec * 0.3) * 3;
-            w = 365 - sec * 0.08 + Math.sin(sec * 0.5) * 10;
+            cad = 94 + Math.sin(sec * 0.3) * 3;
+            var fSim5 = cad * 116;
+            w = (22.8 + 118.273 * Math.pow(Math.max(200, simB) / 2000, 1.467) * Math.pow(fSim5 / 8000, 1.416)) + Math.sin(sec * 0.5) * 8;
+          }
+        } else if (state.perfActive && state.perfPhase === 'ARMED') {
+          var waitS = (Date.now() - (state.perfArmedSinceMs || Date.now())) / 1000;
+          if (waitS < 2.5) {
+            cad = 76;
+            w = 85 + Math.random() * 14;
+          } else {
+            cad = 112;
+            w = 460 + Math.random() * 60;
           }
         } else {
-          cad = 85;
-          w = 110 + Math.random() * 15;
+          cad = 75;
+          w = 82 + Math.random() * 14;
         }
-        state.brakeLevel = el('perfLoadMode').value === 'TORQUE' ? Number(el('perfBrakeVal').value) : 0;
       } else {
-        cad = 115 + Math.sin(t) * 10;
-        w = 580 + Math.random() * 240;
-        state.brakeLevel = 0;
+        // FREE / OPEN mode simulator (Gear 12 ~ F/Cad = 116)
+        cad = 88 + Math.sin(t * 0.6) * 6;
+        var freeB = Math.max(0, Number(state.freeBrake) || 0);
+        state.brakeLevel = freeB;
+        var simFlyFree = cad * 116;
+        w = freeB > 0
+          ? (22.8 + 118.273 * Math.pow(freeB / 2000, 1.467) * Math.pow(simFlyFree / 8000, 1.416) + (Math.random() - 0.5) * 6)
+          : (28 + Math.random() * 10);
       }
 
       if (!state._simHr) state._simHr = 112;
       var targetHr = Math.min(192, 82 + Math.max(0, w) * 0.36);
       state._simHr = state._simHr + (targetHr - state._simHr) * (dt * 0.08);
       state.raw13a = Math.max(0, Math.round(w));
-      state.raw13b = Math.round(cad * 90);
+      state.raw13b = Math.round(cad * 116); state.flyPerCadRatio = 116;
       state.raw14a = Math.round(cad * 32);
       state.raw14b = Math.round(state._simHr);
       state.raw14bWord = state.raw14b * 32;

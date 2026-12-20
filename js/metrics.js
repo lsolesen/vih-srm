@@ -205,14 +205,50 @@
       var steadyStartPos = Math.floor(idxs.length * 0.45);
       var steadyW = Math.round(computeTimeWeightedMeanRange(samples, idxs[steadyStartPos], idxs[idxs.length - 1]));
 
+      var subSamples = new Array(idxs.length);
+      var peakRawStage = 0;
+      var maxCadStage = 0;
+      for (var ss = 0; ss < idxs.length; ss++) {
+        var sObj = samples[idxs[ss]];
+        subSamples[ss] = sObj;
+        var sw = Number(sObj.watts) || 0;
+        var scad = Number(sObj.cadence_est) || 0;
+        if (sw > peakRawStage) peakRawStage = sw;
+        if (scad > maxCadStage) maxCadStage = scad;
+      }
+      // Hvis pre-buffer (<0s) er gemt før antrit, regnes selve sprintens 6s/30s snit fra step_elapsed_s >= 0
+      var activeSprintSamples = [];
+      for (var as = 0; as < subSamples.length; as++) {
+        var ses = subSamples[as].step_elapsed_s;
+        if (ses === '' || ses === undefined || ses === null || Number(ses) >= -0.05) {
+          activeSprintSamples.push(subSamples[as]);
+        }
+      }
+      if (activeSprintSamples.length >= 3 && mode === 'PERF') {
+        avgW = computeTimeWeightedMeanRange(activeSprintSamples, 0, activeSprintSamples.length - 1);
+        var dtAct = (Number(activeSprintSamples[activeSprintSamples.length - 1].timestamp_ms) - Number(activeSprintSamples[0].timestamp_ms)) / 1000;
+        if (dtAct > 0.5) dtAll = dtAct;
+      }
+      var evalArr = (activeSprintSamples.length >= 3 && mode === 'PERF') ? activeSprintSamples : subSamples;
+      var best1sStage = Math.round(computeRollingWindow(evalArr, 1.0, false, 0));
+      var best6sStage = Math.round(computeRollingWindow(evalArr, Math.min(6.0, Math.max(1.0, dtAll)), false, 0));
+      if (mode === 'PERF') {
+        targetLabel = brk > 0 ? ('Fast bremse ' + brk) : 'Fri (Rohloff-gear)';
+      }
+
       stageList.push({
         stage: grp.stage,
         mode: mode,
         targetW: tW,
+        brake: brk,
         targetLabel: targetLabel,
         avgW: Math.round(avgW),
         steadyW: steadyW,
+        peakW: Math.round(peakRawStage),
+        best1sW: Math.max(best1sStage, Math.round(peakRawStage)),
+        best6sW: best6sStage,
         avgCad: Number(avgCad.toFixed(1)),
+        maxCad: Math.round(maxCadStage),
         avgHr: avgHr,
         durationS: Number(dtAll.toFixed(1)),
         samples: idxs.length
@@ -238,10 +274,23 @@
       maxCadence: Math.round(maxInList(safeSamples, function (s) { return Number(s.cadence_est) || 0; }))
     };
 
-    var activeDuration = n > 1 ? pre.T[n - 1] : 0;
+    var coreSamples = safeSamples;
+    if (type === 'PEAK_6S' || type === 'WINGATE_30' || type === 'ALLOUT_5M') {
+      var filteredCore = [];
+      for (var cs = 0; cs < n; cs++) {
+        var cSes = safeSamples[cs].step_elapsed_s;
+        if (cSes === '' || cSes === undefined || cSes === null || Number(cSes) >= -0.05) {
+          filteredCore.push(safeSamples[cs]);
+        }
+      }
+      if (filteredCore.length >= 3) coreSamples = filteredCore;
+    }
+    var corePre = (coreSamples === safeSamples) ? pre : extractTimeAndWatts(coreSamples);
+    var nCore = coreSamples.length;
+    var activeDuration = nCore > 1 ? corePre.T[nCore - 1] : 0;
     var meanW = activeDuration > 0.05
-      ? (pre.E[n - 1] / activeDuration)
-      : computeTimeWeightedMeanRange(safeSamples, 0, n - 1);
+      ? (corePre.E[nCore - 1] / activeDuration)
+      : computeTimeWeightedMeanRange(coreSamples, 0, nCore - 1);
 
     res.meanWatts = Number(meanW.toFixed(1));
     res.meanWkg = Number((meanW / weight).toFixed(2));
@@ -252,7 +301,24 @@
     for (var p = 0; p < n; p++) {
       if (pre.w[p] >= res.peakWatts) { peakIdx = p; break; }
     }
-    res.timeToPeakS = n ? Number(pre.t[peakIdx].toFixed(2)) : 0;
+    if (n > 0) {
+      var pkSample = safeSamples[peakIdx];
+      var pkStepS = Number(pkSample.step_elapsed_s);
+      if ((type === 'PEAK_6S' || type === 'WINGATE_30') && !isNaN(pkStepS) && pkSample.step_elapsed_s !== '') {
+        res.timeToPeakS = Number(Math.max(0.05, pkStepS).toFixed(2));
+      } else {
+        var pkStage = pkSample.stage;
+        var stStartIdx = 0;
+        if (pkStage !== undefined && pkStage !== null && pkStage !== '') {
+          for (var si0 = 0; si0 <= peakIdx; si0++) {
+            if (String(safeSamples[si0].stage) === String(pkStage)) { stStartIdx = si0; break; }
+          }
+        }
+        res.timeToPeakS = Number(Math.max(0, pre.t[peakIdx] - pre.t[stStartIdx]).toFixed(2));
+      }
+    } else {
+      res.timeToPeakS = 0;
+    }
 
     if (type === 'STEP_MAX' && meta && meta.stepConfig) {
       var sc = meta.stepConfig;
@@ -275,11 +341,15 @@
       res.estVo2MaxMlKg = Number(((estVo2L * 1000) / weight).toFixed(1));
     }
 
-    if (type === 'WINGATE_30' && n > 1) {
-      var peak5 = res.best5sW > 0 ? res.best5sW : res.peakWatts;
-      var totalSpan = pre.t[n - 1] - pre.t[0];
-      var searchAfterSec = Math.max(pre.t[peakIdx] + 3.0, pre.t[0] + totalSpan * 0.4);
-      var min5 = computeRollingWindow(safeSamples, 5.0, true, searchAfterSec, pre);
+    if (type === 'WINGATE_30' && nCore > 1) {
+      var peak5 = Math.round(computeRollingWindow(coreSamples, 5.0, false, 0, corePre)) || res.peakWatts;
+      var corePeakIdx = 0;
+      for (var cp = 0; cp < nCore; cp++) {
+        if (corePre.w[cp] >= res.peakWatts) { corePeakIdx = cp; break; }
+      }
+      var totalSpan = corePre.t[nCore - 1] - corePre.t[0];
+      var searchAfterSec = Math.max(corePre.t[corePeakIdx] + 3.0, corePre.t[0] + totalSpan * 0.4);
+      var min5 = computeRollingWindow(coreSamples, 5.0, true, searchAfterSec, corePre);
       if (!(min5 > 0) || min5 > peak5) min5 = peak5;
       res.wingatePeak5s = Math.round(peak5);
       res.wingateMin5s = Math.round(min5);
@@ -300,11 +370,56 @@
     }
 
     res.stages = computeStageSummary(safeSamples);
+    if ((type === 'PEAK_6S' || type === 'WINGATE_30') && res.stages && res.stages.length >= 1) {
+      res.sprintCount = res.stages.length;
+      var bestSprint6s = 0;
+      var bestSprintIdx = 1;
+      for (var si = 0; si < res.stages.length; si++) {
+        var stItem = res.stages[si];
+        var candW = type === 'PEAK_6S' ? (stItem.best6sW || stItem.avgW) : stItem.avgW;
+        if (candW > bestSprint6s) {
+          bestSprint6s = candW;
+          bestSprintIdx = stItem.stage;
+        }
+      }
+      if (type === 'PEAK_6S' && bestSprint6s > 0) {
+        res.bestSprintMeanW = bestSprint6s;
+        res.bestSprintMeanWkg = Number((bestSprint6s / weight).toFixed(2));
+        res.bestSprintNum = bestSprintIdx;
+      }
+    }
     return res;
   }
 
   function renderStagesTableHtml(stages) {
     if (!stages || stages.length < 2) return '';
+    var isPerfSeries = stages[0] && stages[0].mode === 'PERF';
+    if (isPerfSeries) {
+      var bestPeak = 0;
+      for (var bp = 0; bp < stages.length; bp++) {
+        if ((stages[bp].peakW || 0) > bestPeak) bestPeak = stages[bp].peakW;
+      }
+      var sHtml = '<div style="margin-top:0.65rem; overflow-x:auto;">' +
+        '<table style="font-size:0.82rem;"><thead><tr>' +
+        '<th>Sprint</th><th>Belastning</th><th>Peak Watt</th><th>Sprint Gns. (6s/30s)</th><th>Maks / Gns RPM</th><th>Puls</th>' +
+        '</tr></thead><tbody>';
+      for (var j = 0; j < stages.length; j++) {
+        var sp = stages[j];
+        var isBest = (sp.peakW || 0) >= bestPeak && bestPeak > 0;
+        var meanSprint = sp.best6sW && sp.durationS <= 10 ? sp.best6sW : sp.avgW;
+        sHtml += '<tr' + (isBest ? ' style="background:rgba(34,197,94,0.10);"' : '') + '>' +
+          '<td><strong>Sprint #' + escapeHtml(String(sp.stage)) + '</strong> (' + sp.durationS + 's)' + (isBest ? ' &#9733;' : '') + '</td>' +
+          '<td>' + escapeHtml(sp.targetLabel || 'Fri') + '</td>' +
+          '<td><strong style="color:var(--peak);">' + (sp.peakW || sp.avgW) + ' W</strong></td>' +
+          '<td><strong>' + meanSprint + ' W</strong></td>' +
+          '<td>' + (sp.maxCad || Math.round(sp.avgCad)) + ' / ' + sp.avgCad + ' RPM</td>' +
+          '<td>' + (sp.avgHr > 0 ? (sp.avgHr + ' BPM') : '--') + '</td>' +
+          '</tr>';
+      }
+      sHtml += '</tbody></table></div>';
+      return sHtml;
+    }
+
     var html = '<div style="margin-top:0.65rem; overflow-x:auto;">' +
       '<table style="font-size:0.8rem;"><thead><tr>' +
       '<th>Trin / Blok</th><th>Mål / Bremse</th><th>Gns. Watt</th><th>Stabil fase</th><th>Kadence</th><th>Puls</th>' +
@@ -341,9 +456,15 @@
       items.push({ k: 'Fatigue Index', v: summary.fatigueIndexPct + ' %' });
       items.push({ k: 'Tid til Peak / Arbejde', v: summary.timeToPeakS + ' s / ' + summary.totalKj + ' kJ' });
     } else if (summary.testType === 'PEAK_6S') {
-      items.push({ k: '1s Peak Power', v: summary.peakWatts + ' W (' + summary.peakWkg + ' W/kg)' });
-      items.push({ k: '6s Mean Power', v: summary.meanWatts + ' W (' + summary.meanWkg + ' W/kg)' });
-      items.push({ k: 'Tid til Peak', v: summary.timeToPeakS + ' sek' });
+      var mean6W = summary.best6sW > 0 ? summary.best6sW : summary.meanWatts;
+      var mean6Wkg = Number((mean6W / (summary.athleteWeight || 75)).toFixed(2));
+      items.push({ k: 'Bedste Peak Power', v: summary.peakWatts + ' W (' + summary.peakWkg + ' W/kg)' });
+      items.push({ k: 'Bedste 6s Gns.', v: mean6W + ' W (' + mean6Wkg + ' W/kg)' });
+      if (summary.sprintCount && summary.sprintCount > 1) {
+        items.push({ k: 'Antal Sprinter', v: summary.sprintCount + ' stk (Bedst: #' + (summary.bestSprintNum || 1) + ')' });
+      } else {
+        items.push({ k: 'Tid til Peak', v: summary.timeToPeakS + ' sek' });
+      }
       items.push({ k: 'Maks Kadence', v: summary.maxCadence + ' RPM' });
     } else if (summary.testType === 'ALLOUT_5M') {
       items.push({ k: '5-min Mean Power', v: summary.meanWatts + ' W' });
