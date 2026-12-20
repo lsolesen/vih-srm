@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.15.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.16.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -23,7 +23,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.15</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.16</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -238,7 +238,7 @@
               <button id="cooldownBtn" type="button" style="margin-top:1.05rem;" title="Sætter 50 W nedkøling">Nedkøl (50 W)</button>
             </div>
             <div class="hint" style="margin-top:0.2rem;">
-              Holder fast effekt i ERG-mode med 2D Feedforward + Steady-Lock. Brug <strong>Pil Op/Ned</strong> for &plusmn;10 W.
+              Holder fast effekt i ERG-mode med 15-punkts Svinghjuls-Feedforward + <strong>Kadence-Anker</strong> (uafhængigt af Rohloff-gear). Brug <strong>Pil Op/Ned</strong> for &plusmn;10 W.
             </div>
           </div>
 
@@ -603,7 +603,7 @@
 
         <div class="row" style="justify-content: space-between;">
           <div>
-            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.15.0</strong></span>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.16.0</strong></span>
             <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
           </div>
           <div class="row">
@@ -621,16 +621,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.15.0" defer></script>
-  <script src="./js/audio.js?v=9.15.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.15.0" defer></script>
-  <script src="./js/storage.js?v=9.15.0" defer></script>
-  <script src="./js/metrics.js?v=9.15.0" defer></script>
-  <script src="./js/workout.js?v=9.15.0" defer></script>
-  <script src="./js/charts.js?v=9.15.0" defer></script>
-  <script src="./js/export.js?v=9.15.0" defer></script>
-  <script src="./js/protocol.js?v=9.15.0" defer></script>
-  <script src="./js/pwa.js?v=9.15.0" defer></script>
-  <script src="./js/app.js?v=9.15.0" defer></script>
+  <script src="./js/utils.js?v=9.16.0" defer></script>
+  <script src="./js/audio.js?v=9.16.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.16.0" defer></script>
+  <script src="./js/storage.js?v=9.16.0" defer></script>
+  <script src="./js/metrics.js?v=9.16.0" defer></script>
+  <script src="./js/workout.js?v=9.16.0" defer></script>
+  <script src="./js/charts.js?v=9.16.0" defer></script>
+  <script src="./js/export.js?v=9.16.0" defer></script>
+  <script src="./js/protocol.js?v=9.16.0" defer></script>
+  <script src="./js/pwa.js?v=9.16.0" defer></script>
+  <script src="./js/app.js?v=9.16.0" defer></script>
 </body>
 </html>

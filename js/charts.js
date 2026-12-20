@@ -258,12 +258,42 @@
     });
   }
 
+  function getStageLiveMeanW(state, stageNum) {
+    var acc = state.stageLiveStats && state.stageLiveStats[stageNum];
+    if (!acc) return null;
+    if (acc.dt > 0.4) return Math.round(acc.e / acc.dt);
+    if (acc.n >= 3) return Math.round(acc.sum / acc.n);
+    return null;
+  }
+
+  function drawStageAvgPill(c, midX, yCenter, maxWidth, text, borderColor, textColor, isRider) {
+    var fontPx = isRider ? 14 : 11.5;
+    c.font = '800 ' + fontPx + 'px system-ui, sans-serif';
+    var tw = c.measureText(text).width;
+    var padH = isRider ? 8 : 6;
+    var boxW = Math.min(maxWidth - 4, tw + padH * 2);
+    if (boxW < 26) return;
+    var boxH = isRider ? 23 : 18;
+    var bx = midX - boxW / 2;
+    var by = yCenter - boxH / 2;
+    c.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    c.fillRect(bx, by, boxW, boxH);
+    c.strokeStyle = borderColor;
+    c.lineWidth = 1.4;
+    c.strokeRect(bx, by, boxW, boxH);
+    c.fillStyle = textColor;
+    c.textAlign = 'center';
+    c.fillText(text, midX, by + boxH - (isRider ? 5.5 : 4.5));
+  }
+
   function drawStepStaircase(stepCanvas, state) {
     var wrap = el('stepVisualWrap');
-    var show = (state.mode === 'ERG') && (state.stepActive || (state.activeTab === 'STEP' && state.stepPreview));
+    var hasLastCompletedStep = Boolean(!state.stepActive && state.activeTab === 'STEP' && state.lastCompletedStepStages);
+    var show = (state.mode === 'ERG') && (state.stepActive || (state.activeTab === 'STEP' && (state.stepPreview || hasLastCompletedStep)));
     wrap.style.display = show ? 'block' : 'none';
     if (!show || !stepCanvas) return;
 
+    var isRider = document.body.classList.contains('rider-mode');
     var pal = getPalette();
     var startW = Number(el('stepStart').value) || 100;
     var incW = Number(el('stepInc').value) || 30;
@@ -272,26 +302,31 @@
 
     var steps = [];
     for (var i = 0; i < count; i++) steps.push(startW + i * incW);
-    var maxStepW = maxInList(steps) * 1.15;
+    var maxStepW = maxInList(steps) * 1.18;
 
-    var surf = prepareCanvas(stepCanvas, 1140, 112);
+    var surf = prepareCanvas(stepCanvas, 1140, isRider ? 168 : 132);
     var c = surf.ctx, w = surf.w, h = surf.h;
     c.clearRect(0, 0, w, h);
 
-    var padX = 10, padBottom = 18, padTop = 18;
+    var padX = 10;
+    var padBottom = isRider ? 28 : 22;
+    var padTop = isRider ? 24 : 20;
     var usableW = w - padX * 2;
-    var usableH = h - padTop - padBottom;
+    var usableH = Math.max(36, h - padTop - padBottom);
     var colW = usableW / count;
 
     for (var idx = 0; idx < steps.length; idx++) {
       var wVal = steps[idx];
       var stageNum = idx + 1;
-      var barH = Math.max(10, (wVal / maxStepW) * usableH);
+      var barH = Math.max(18, (wVal / maxStepW) * usableH);
       var x = padX + idx * colW + 3;
       var bw = Math.max(8, colW - 6);
       var y = h - padBottom - barH;
+      var midX = x + bw / 2;
 
-      var isDone = state.stepActive && stageNum < state.stepStage;
+      var isDone = state.stepActive
+        ? (stageNum < state.stepStage)
+        : Boolean(hasLastCompletedStep && state.stageLiveStats && state.stageLiveStats[stageNum] && state.stageLiveStats[stageNum].dt >= 3);
       var isCurrent = state.stepActive && stageNum === state.stepStage;
 
       c.fillStyle = isDone
@@ -308,21 +343,44 @@
       }
 
       c.strokeStyle = isCurrent ? pal.cad : (isDone ? pal.watt : pal.border);
-      c.lineWidth = isCurrent ? 2 : 1;
+      c.lineWidth = isCurrent ? (isRider ? 2.8 : 2.2) : (isDone ? 1.5 : 1);
       c.strokeRect(x, y, bw, barH);
 
       c.fillStyle = isCurrent ? pal.text : pal.muted;
-      c.font = isCurrent ? 'bold 12px system-ui, sans-serif' : '11px system-ui, sans-serif';
+      var topPx = isRider ? (isCurrent ? 15 : 13) : (isCurrent ? 12.5 : 11);
+      c.font = (isCurrent ? '800 ' : '600 ') + topPx + 'px system-ui, sans-serif';
       c.textAlign = 'center';
-      c.fillText(wVal + 'W', x + bw / 2, Math.max(12, y - 4));
+      c.fillText(wVal + 'W', midX, Math.max(topPx, y - 5));
 
-      c.fillStyle = pal.mutedStrong;
-      c.font = '10px system-ui, sans-serif';
-      c.fillText('T' + stageNum, x + bw / 2, h - 4);
+      // Vis opnået gennemsnitswatt direkte inde i overståede (og aktivt) trin!
+      var stageAvg = getStageLiveMeanW(state, stageNum);
+      if (isDone && stageAvg !== null && bw >= 42 && barH >= 22) {
+        var onTarget = Math.abs(stageAvg - wVal) <= Math.max(4, wVal * 0.035);
+        var avgTxt = bw >= (isRider ? 96 : 80) ? ('✓ ' + stageAvg + ' W') : (stageAvg + 'W');
+        drawStageAvgPill(
+          c,
+          midX,
+          y + barH / 2,
+          bw,
+          avgTxt,
+          onTarget ? pal.cad : pal.watt,
+          onTarget ? '#4ade80' : '#7dd3fc',
+          isRider
+        );
+      } else if (isCurrent && stageAvg !== null && state.stepSecElapsedInStage >= 5 && bw >= 52 && barH >= 26) {
+        var liveTxt = bw >= (isRider ? 105 : 88) ? ('Gns ' + stageAvg + ' W') : ('~' + stageAvg + 'W');
+        drawStageAvgPill(c, midX, y + barH / 2, bw, liveTxt, pal.cad, '#e2e8f0', isRider);
+      }
+
+      c.fillStyle = isCurrent ? pal.cad : pal.mutedStrong;
+      var botPx = isRider ? 13 : 10.5;
+      c.font = (isCurrent ? '800 ' : '600 ') + botPx + 'px system-ui, sans-serif';
+      var botLbl = (isDone && stageAvg !== null && barH < 22) ? ('T' + stageNum + ': ' + stageAvg + 'W') : ('T' + stageNum);
+      c.fillText(botLbl, midX, h - (isRider ? 7 : 5));
     }
     c.textAlign = 'left';
 
-    if (!state.stepActive) {
+    if (!state.stepActive && !hasLastCompletedStep) {
       var totalProtSec = count * durS;
       var purp = el('stepPurpose').value === 'MAX' ? 'Max-trappe (inkl. Wmax)' : 'Submax-trappe';
       el('stepBannerInfo').textContent =
@@ -422,6 +480,13 @@
         c.font = (isCurrent ? '800 ' : '600 ') + topFontPx + 'px system-ui, sans-serif';
         var topTxt = blk.mode === 'MANUAL' ? ('B' + blk.brake) : (blk.mode === 'FREE' ? 'FRI' : (blk.startW + 'W'));
         c.fillText(topTxt, midX, Math.max(topFontPx, topY - 6));
+
+        // På overståede blokke vises opnået gennemsnitswatt direkte inde i søjlen
+        var blkAvgW = getStageLiveMeanW(state, idx + 1);
+        if (isDone && blkAvgW !== null && bw >= 44 && Math.min(h1, h2) >= 24) {
+          var blkAvgTxt = bw >= (isRider ? 92 : 76) ? ('✓ ' + blkAvgW + ' W') : (blkAvgW + 'W');
+          drawStageAvgPill(c, midX, yBase - Math.min(h1, h2) / 2, bw, blkAvgTxt, pal.watt, '#7dd3fc', isRider);
+        }
 
         // Kadence-mål: Tydeligt både under søjlen og som stort badge inde i den aktive/næste blok
         if (blk.cadence) {

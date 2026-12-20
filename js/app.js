@@ -55,6 +55,11 @@
 
     stepActive: false,
     stepPreview: false,
+    stageLiveStats: {},
+    _lastStageStatMs: 0,
+    _lastStageStatW: 0,
+    _lastStageStatNum: 0,
+    lastCompletedStepStages: false,
     stepTotalElapsedS: 0,
     stepStage: 0,
     stepSecElapsedInStage: 0,
@@ -117,12 +122,23 @@
 
   function refreshTimeCard() {
     var recElapsed = state.recording ? Math.floor((Date.now() - state.recStartTime) / 1000) : 0;
+    var anyProtocolActive = Boolean(state.stepActive || state.workoutActive || state.perfActive);
+    if (el('recStopBtn')) {
+      el('recStopBtn').disabled = !(state.recording || anyProtocolActive);
+    }
     if (el('riderRecBadge')) {
       if (state.recording) {
         el('riderRecBadge').className = 'rider-rec-badge recording';
         el('riderRecBadge').innerHTML = '&#9679; OPTAGER (' + formatTime(recElapsed) + ')';
         if (el('riderRecToggleBtn')) {
           el('riderRecToggleBtn').innerHTML = '&#9632; Stop &amp; Gem';
+          el('riderRecToggleBtn').className = 'btn-warn';
+        }
+      } else if (anyProtocolActive) {
+        el('riderRecBadge').className = 'rider-rec-badge idle';
+        el('riderRecBadge').innerHTML = '&#9654; PROTOKOL AKTIV (UDEN OPT.)';
+        if (el('riderRecToggleBtn')) {
+          el('riderRecToggleBtn').innerHTML = '&#9632; Stop Protokol';
           el('riderRecToggleBtn').className = 'btn-warn';
         }
       } else {
@@ -308,11 +324,37 @@
     el('raw14a').textContent = state.raw14a;
     el('raw14b').textContent = state.raw14bWord || 0;
 
+    updateErgLockButtonUI(false);
     window.SRM.charts.updateTargetAccuracyUI(state);
     refreshTimeCard();
 
     var isIdle = state.cadence < 1 && state.raw13b === 0;
     if (isIdle) el('rawIdle').textContent = state.raw13a;
+
+    // Opsaml løbende tidsvægtet gennemsnitswatt pr. trin til live visning direkte i trappeprofilen
+    var activeStageNum = state.stepActive ? state.stepStage : (state.workoutActive ? (state.workoutBlockIdx + 1) : 0);
+    if (activeStageNum > 0) {
+      if (!state.stageLiveStats) state.stageLiveStats = {};
+      if (!state.stageLiveStats[activeStageNum]) {
+        state.stageLiveStats[activeStageNum] = { e: 0, dt: 0, sum: 0, n: 0 };
+      }
+      var stAcc = state.stageLiveStats[activeStageNum];
+      stAcc.sum += wattsFloat;
+      stAcc.n += 1;
+      if (state._lastStageStatNum === activeStageNum && state._lastStageStatMs > 0) {
+        var dtSt = (now - state._lastStageStatMs) / 1000;
+        if (dtSt > 0 && dtSt <= 3.5) {
+          stAcc.e += 0.5 * (state._lastStageStatW + wattsFloat) * dtSt;
+          stAcc.dt += dtSt;
+        }
+      }
+      state._lastStageStatNum = activeStageNum;
+      state._lastStageStatMs = now;
+      state._lastStageStatW = wattsFloat;
+    } else {
+      state._lastStageStatNum = 0;
+      state._lastStageStatMs = 0;
+    }
 
     var pendingMarker = state._pendingMarkerLabel || '';
     state._pendingMarkerLabel = '';
@@ -403,7 +445,15 @@
     var durationS = state.samples.length > 0
       ? Number(((state.samples[state.samples.length - 1].timestamp_ms - state.recStartTime) / 1000).toFixed(1))
       : 0;
-    var qcStatus = state.qc.recWarnings === 0 ? 'OK' : (state.qc.recWarnings > 15 ? 'FEJL' : 'ADVARSEL');
+    var hasBadLink = Boolean(state.qc.recFlags && state.qc.recFlags.LOW_LINK_QUALITY);
+    var missCount = 0;
+    for (var qi = 0; qi < state.samples.length; qi++) {
+      if (state.samples[qi].comms_ok === false) missCount++;
+    }
+    var missRatio = state.samples.length > 0 ? (missCount / state.samples.length) : 0;
+    var qcStatus = (hasBadLink || missRatio > 0.15)
+      ? 'FEJL'
+      : (state.qc.recWarnings === 0 ? 'OK' : 'ADVARSEL');
 
     return {
       name: state.currentTestName,
@@ -505,6 +555,53 @@
     el('recStateHint').textContent = '(● Optager: ' + state.currentTestName + ')';
     el('recStateHint').style.color = '#4ade80';
     refreshTimeCard();
+  }
+
+  async function stopUserSessionAndSave() {
+    // Sikrer at klik på "Stop & Gem" (eller Mellemrum) også stopper en aktiv Trappetest/Protokol, så uret ALDRIG kører videre i baggrunden!
+    if (state.stepActive) {
+      var finalStage = state.stepStage;
+      var finalSec = state.stepSecElapsedInStage;
+      var startW = Number(el('stepStart').value) || 100;
+      var incW = Number(el('stepInc').value) || 30;
+      var durS = Math.max(5, Number(el('stepDur').value) || 180);
+      await stopStepTest(false, el('stepPurpose').value === 'MAX');
+      if (state.recording) {
+        return await stopAndSaveRecording({
+          finalStage: finalStage,
+          finalSecInStage: finalSec,
+          stepConfig: { startW: startW, incW: incW, durS: durS }
+        });
+      }
+      return null;
+    }
+    if (state.workoutActive) {
+      await stopWorkout(false);
+      if (state.recording) return await stopAndSaveRecording();
+      return null;
+    }
+    if (state.perfActive) {
+      if (state.perfTimer) clearInterval(state.perfTimer);
+      state.perfTimer = null;
+      state.perfActive = false;
+      state.perfLeadInLeft = 0;
+      el('abortPerfBtn').disabled = true;
+      el('start6sBtn').disabled = false;
+      el('startWingateBtn').disabled = false;
+      el('start5mBtn').disabled = false;
+      var rPerf = state.recording ? await stopAndSaveRecording() : null;
+      refreshTimeCard();
+      return rPerf;
+    }
+    if (state.sprintActive) {
+      if (state.sprintTimer) clearInterval(state.sprintTimer);
+      state.sprintTimer = null;
+      state.sprintActive = false;
+      el('sprintCountdown').textContent = 'STOPPET';
+    }
+    var rGen = state.recording ? await stopAndSaveRecording() : null;
+    refreshTimeCard();
+    return rGen;
   }
 
   async function stopAndSaveRecording(extraMeta) {
@@ -680,18 +777,79 @@
     window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
   }
 
+  var _ergLockFlashTimer = null;
+
+  function updateErgLockButtonUI(justClicked) {
+    var btn = el('applyWattBtn');
+    var inp = el('manualWatt');
+    if (!btn || !inp) return;
+    var typedW = Math.max(20, Math.min(1500, Math.round(Number(inp.value) || state.targetWatts)));
+    var isFreeErg = (state.mode === 'ERG') && !state.stepActive && !state.workoutActive;
+    var isDirty = !isFreeErg || (typedW !== state.targetWatts);
+
+    if (justClicked) {
+      if (_ergLockFlashTimer) clearTimeout(_ergLockFlashTimer);
+      btn.className = 'btn-success erg-watt-locked erg-lock-flash';
+      btn.textContent = '✓ Låst på ' + state.targetWatts + ' W';
+      _ergLockFlashTimer = setTimeout(function () {
+        btn.classList.remove('erg-lock-flash');
+        updateErgLockButtonUI(false);
+      }, 900);
+      return;
+    }
+
+    if (isDirty) {
+      btn.className = 'btn-warn';
+      btn.textContent = state.stepActive
+        ? ('Stop trappe & Lås ' + typedW + ' W')
+        : (state.workoutActive ? ('Stop protokol & Lås ' + typedW + ' W') : ('Lås ' + typedW + ' W'));
+    } else {
+      btn.className = 'btn-success erg-watt-locked';
+      btn.textContent = '✓ Låst: ' + state.targetWatts + ' W';
+    }
+  }
+
+  function lockManualErgWatts(w, customLabel) {
+    // Hvis en trappetest eller protokol kører i baggrunden, stoppes den rent (uden auto-nedkøling til 50W), så den ALDRIG overtager målwatt senere!
+    if (state.stepActive) {
+      stopStepTest(false, false);
+    }
+    if (state.workoutActive) {
+      stopWorkout(false);
+    }
+    if (state.perfActive) {
+      abortPerfProtocol();
+    }
+    if (state.mode !== 'ERG') {
+      applyMode('ERG', true);
+    }
+    setTargetWatts(w);
+    el('mStageSub').textContent = customLabel || ('Fast mål låst (' + state.targetWatts + ' W)');
+    updateErgLockButtonUI(true);
+    refreshTimeCard();
+    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
+      window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    }
+  }
+
   function setTargetWatts(w) {
     var nextW = Math.max(20, Math.min(1500, Math.round(w)));
     if (nextW !== state.targetWatts) {
       state.ergLockedBrake = 0;
+      state.ergAnchorCad = 0;
+      state.ergAnchorFly = 0;
       state.ergSteadyCount = 0;
+      state._ergCadShiftTicks = 0;
     }
     if (Math.abs(nextW - state.targetWatts) >= 15) {
-      state.ergITrim = Math.round((state.ergITrim || 0) * 0.4);
+      // Bevar 75% af lært fin-trim ved normale +30W trappetrin, så næste trin rammer hurtigt
+      var keepFrac = Math.abs(nextW - state.targetWatts) <= 45 ? 0.75 : 0.45;
+      state.ergITrim = Math.round((state.ergITrim || 0) * keepFrac);
     }
     state.targetWatts = nextW;
     el('manualWatt').value = state.targetWatts;
     if (state.mode === 'ERG') el('mTarget').textContent = state.targetWatts;
+    updateErgLockButtonUI(false);
     window.SRM.charts.updateTargetAccuracyUI(state);
     window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
   }
@@ -720,17 +878,26 @@
       });
     }
 
+    state.lastCompletedStepStages = Boolean(finalStage >= 1 && state.stageLiveStats && Object.keys(state.stageLiveStats).length > 0);
     state.stepStage = 0;
     state.stepSecElapsedInStage = 0;
     state.stepTotalElapsedS = 0;
+    state._lastStageStatNum = 0;
+    state._lastStageStatMs = 0;
 
     if (switchToCooldown) {
       setTargetWatts(50);
       el('mStageSub').textContent = 'Nedkøling (50 W)';
       playBeep(520, 400, 'sine');
+    } else if (state.mode === 'ERG') {
+      el('mStageSub').textContent = 'Fast mål (' + state.targetWatts + ' W)';
     }
 
+    updateErgLockButtonUI(false);
     refreshTimeCard();
+    if (state.lastCompletedStepStages && el('stepBannerInfo')) {
+      el('stepBannerInfo').textContent = 'Trappetest afsluttet – gennemsnitswatt pr. trin vises i søjlerne herunder';
+    }
     window.SRM.charts.drawStepStaircase(stepCanvas, state);
   }
 
@@ -765,6 +932,10 @@
     var isMaxPurpose = el('stepPurpose').value === 'MAX';
 
     state.stepActive = true;
+    state.lastCompletedStepStages = false;
+    state.stageLiveStats = {};
+    state._lastStageStatNum = 0;
+    state._lastStageStatMs = 0;
     state.stepTotalElapsedS = 0;
     state.stepStage = 1;
     state.stepSecElapsedInStage = 0;
@@ -967,8 +1138,11 @@
     el('workoutToggleBtn').textContent = 'Start Protokol';
     el('workoutToggleBtn').className = 'btn-success';
     el('workoutNextBtn').disabled = true;
+    state._lastStageStatNum = 0;
+    state._lastStageStatMs = 0;
     if (el('mCadSub')) { el('mCadSub').textContent = '\u00a0'; el('mCadSub').classList.remove('has-target-rpm'); }
     if (el('stepCadencePill')) el('stepCadencePill').style.display = 'none';
+    updateErgLockButtonUI(false);
     if (autoSave && el('autoRecWorkout').checked && state.recording) {
       await stopAndSaveRecording();
     }
@@ -999,6 +1173,10 @@
     if (state.perfActive) abortPerfProtocol();
     hidePreviousTestBanner(true);
     state.workoutActive = true;
+    state.lastCompletedStepStages = false;
+    state.stageLiveStats = {};
+    state._lastStageStatNum = 0;
+    state._lastStageStatMs = 0;
     state.workoutBlockIdx = 0;
     state.workoutSecInBlock = 0;
     state.workoutTotalElapsedS = 0;
@@ -1290,7 +1468,7 @@
   });
   if (el('riderRecToggleBtn')) {
     el('riderRecToggleBtn').addEventListener('click', function () {
-      if (state.recording) stopAndSaveRecording();
+      if (state.recording || state.stepActive || state.workoutActive || state.perfActive) stopUserSessionAndSave();
       else startRecording('Test', 'GENERAL');
     });
   }
@@ -1398,14 +1576,30 @@
   el('abortPerfBtn').addEventListener('click', abortPerfProtocol);
   el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(false); });
 
-  el('applyWattBtn').addEventListener('click', function () { setTargetWatts(Number(el('manualWatt').value)); });
-  el('warmupBtn').addEventListener('click', function () { setTargetWatts(75); el('mStageSub').textContent = 'Opvarmning (75 W)'; });
-  el('cooldownBtn').addEventListener('click', function () { setTargetWatts(50); el('mStageSub').textContent = 'Nedkøling (50 W)'; });
+  el('applyWattBtn').addEventListener('click', function () {
+    lockManualErgWatts(Number(el('manualWatt').value));
+  });
+  el('manualWatt').addEventListener('input', function () {
+    updateErgLockButtonUI(false);
+  });
+  el('manualWatt').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      lockManualErgWatts(Number(el('manualWatt').value));
+      el('manualWatt').blur();
+    }
+  });
+  el('warmupBtn').addEventListener('click', function () {
+    lockManualErgWatts(75, 'Opvarmning låst (75 W)');
+  });
+  el('cooldownBtn').addEventListener('click', function () {
+    lockManualErgWatts(50, 'Nedkøling låst (50 W)');
+  });
 
   var deltaBtns = document.querySelectorAll('.deltaBtn');
   for (var d = 0; d < deltaBtns.length; d++) {
     deltaBtns[d].addEventListener('click', function () {
-      setTargetWatts(state.targetWatts + Number(this.getAttribute('data-delta')));
+      lockManualErgWatts(state.targetWatts + Number(this.getAttribute('data-delta')));
     });
   }
 
@@ -1551,7 +1745,7 @@
   });
 
   el('recStartBtn').addEventListener('click', function () { startRecording('Test', 'GENERAL'); });
-  el('recStopBtn').addEventListener('click', function () { stopAndSaveRecording(); });
+  el('recStopBtn').addEventListener('click', function () { stopUserSessionAndSave(); });
   el('addMarkerBtn').addEventListener('click', function () { addMarker(); });
 
   el('exportLiveFitBtn').addEventListener('click', function () {
@@ -1648,7 +1842,7 @@
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      if (state.recording) stopAndSaveRecording();
+      if (state.recording || state.stepActive || state.workoutActive || state.perfActive) stopUserSessionAndSave();
       else startRecording('Test', 'GENERAL');
     } else if (e.code === 'ArrowUp' && state.mode === 'ERG') {
       e.preventDefault();
@@ -1696,6 +1890,7 @@
   applyShowHrUI();
   el('exhaustStopWrap').style.opacity = el('stepPurpose').value === 'MAX' ? '1' : '0.45';
   setStatus(false, 'Klar – ikke forbundet');
+  updateErgLockButtonUI(false);
   window.SRM.charts.updateTargetAccuracyUI(state);
   refreshTimeCard();
   window.SRM.charts.drawLiveChart(canvas, [], true, state);
@@ -1703,9 +1898,9 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.15.0',
+      appVersion: '9.16.0',
       isRecording: function () { return state.recording; },
-      stopAndSave: function () { return stopAndSaveRecording(); }
+      stopAndSave: function () { return stopUserSessionAndSave(); }
     });
   }
 })();

@@ -1035,3 +1035,16 @@ body.rider-mode #mCadSub.has-target-rpm {
 body.rider-mode canvas#chart {
   min-height: 290px;
 }
+
+/* v9.16 Visible ERG Lock button state & staircase avg watt pill polish */
+#applyWattBtn {
+  min-width: 142px;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease, box-shadow 0.16s ease;
+}
+#applyWattBtn.erg-watt-locked {
+  box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.45);
+}
+#applyWattBtn.erg-lock-flash {
+  transform: scale(1.04);
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.35);
+}
