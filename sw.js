@@ -1,4 +1,4 @@
-const APP_VERSION = '9.4.0';
+const APP_VERSION = '9.13.0';
 const CACHE_NAME = 'srm-ergometer-lab-v' + APP_VERSION;
 const ASSETS = [
   './',
@@ -10,9 +10,11 @@ const ASSETS = [
   './js/ble_hr.js',
   './js/storage.js',
   './js/metrics.js',
+  './js/workout.js',
   './js/charts.js',
   './js/export.js',
   './js/protocol.js',
+  './js/pwa.js',
   './js/app.js',
   './icons/favicon-64.png',
   './icons/icon-192.png',
@@ -40,8 +42,11 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  } else if (event.data.type === 'GET_VERSION' && event.ports && event.ports[0]) {
+    event.ports[0].postMessage({ version: APP_VERSION });
   }
 });
 

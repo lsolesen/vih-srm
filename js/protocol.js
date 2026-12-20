@@ -59,28 +59,57 @@
     return state.mode === 'FREE' || state.mode === 'PERF';
   }
 
+  var rxWaitResolver = null;
+  var rxWaitTimer = null;
+
+  function notifyRxData() {
+    if (rxWaitTimer) {
+      clearTimeout(rxWaitTimer);
+      rxWaitTimer = null;
+    }
+    if (rxWaitResolver) {
+      var fn = rxWaitResolver;
+      rxWaitResolver = null;
+      fn();
+    }
+  }
+
+  function waitForRxOrTimeout(ms) {
+    return new Promise(function (resolve) {
+      if (ms <= 0) { resolve(); return; }
+      rxWaitResolver = function () { resolve(); };
+      rxWaitTimer = setTimeout(function () {
+        rxWaitResolver = null;
+        rxWaitTimer = null;
+        resolve();
+      }, ms);
+    });
+  }
+
   async function readLoop() {
     try {
       while (keepReading && reader) {
         var res = await reader.read();
         if (res.done) break;
-        if (res.value) {
+        if (res.value && res.value.length > 0) {
           for (var i = 0; i < res.value.length; i++) rxBuffer.push(res.value[i]);
-          if (rxBuffer.length > 128) rxBuffer = rxBuffer.slice(-64);
+          if (rxBuffer.length > 256) rxBuffer = rxBuffer.slice(-128);
+          notifyRxData();
         }
       }
     } catch (err) {
       if (keepReading) showError(err.message);
+    } finally {
+      notifyRxData();
     }
   }
 
-  async function sendCommandOnce(frame, timeoutMs, pollSleepMs) {
+  async function sendCommandOnce(frame, timeoutMs) {
     if (!writer) return { status: 'no_writer', pkt: null };
     rxBuffer = [];
     await writer.write(frame);
     var deadline = Date.now() + (timeoutMs || 220);
-    var waitStep = pollSleepMs || 4;
-    while (Date.now() < deadline) {
+    while (keepReading && Date.now() < deadline) {
       if (rxBuffer.length >= 1 && rxBuffer[0] === 0x15) return { status: 'nak', pkt: null };
       for (var i = 0; i <= rxBuffer.length - 10; i++) {
         if (rxBuffer[i] === 0x06 && rxBuffer[i + 1] === 0x04 && rxBuffer[i + 2] === 0x20 && rxBuffer[i + 3] === 0x20) {
@@ -88,17 +117,18 @@
           if (validReplyChecksum(pkt)) return { status: 'ok', pkt: pkt };
         }
       }
-      await sleep(waitStep);
+      var rem = deadline - Date.now();
+      if (rem <= 0) break;
+      await waitForRxOrTimeout(Math.min(22, rem));
     }
     return { status: 'timeout', pkt: null };
   }
 
   async function sendCommand(state, frame, timeoutMs, fastMode) {
-    var waitStep = fastMode ? 2 : 5;
-    var res = await sendCommandOnce(frame, timeoutMs, waitStep);
+    var res = await sendCommandOnce(frame, timeoutMs);
     if (res.status === 'nak') {
-      await sleep(fastMode ? 6 : 14);
-      res = await sendCommandOnce(frame, timeoutMs, waitStep);
+      await sleep(fastMode ? 5 : 12);
+      res = await sendCommandOnce(frame, timeoutMs);
     }
     if (res.pkt) state.qc.pollOk++;
     else state.qc.pollFail++;
@@ -108,9 +138,25 @@
   async function sendBrake(state, level, active) {
     var clamped = Math.max(0, Math.min(4095, Math.round(level)));
     var val = 0x8000 | clamped;
-    await sendCommand(state, buildFrame(0x23, val & 0xFF, (val >> 8) & 0xFF, active ? 0x26 : 0x00, active ? 0x00 : 0x01), 200, false);
-    await sendCommand(state, buildFrame(0x24, 0x00, 0x00, 0x00, 0x00), 200, false);
-    await sendCommand(state, buildFrame(0x25, 0x00, 0x00, active ? 0xf0 : 0x00, 0x01), 200, false);
+    await sendCommand(state, buildFrame(0x23, val & 0xFF, (val >> 8) & 0xFF, active ? 0x26 : 0x00, active ? 0x00 : 0x01), 190, false);
+    await sendCommand(state, buildFrame(0x24, 0x00, 0x00, 0x00, 0x00), 190, false);
+    await sendCommand(state, buildFrame(0x25, 0x00, 0x00, active ? 0xf0 : 0x00, 0x01), 190, false);
+  }
+
+  async function sendBrakeSmart(state, level, active, force) {
+    var clamped = Math.max(0, Math.min(4095, Math.round(level)));
+    var actBool = Boolean(active);
+    var nowMs = Date.now();
+    var changed = (clamped !== state._lastSentBrakeLevel) || (actBool !== state._lastSentBrakeActive);
+    var heartbeatDue = (nowMs - (state._lastSentBrakeMs || 0)) >= 900;
+    if (!force && !changed && !heartbeatDue) {
+      return false;
+    }
+    await sendBrake(state, clamped, actBool);
+    state._lastSentBrakeLevel = clamped;
+    state._lastSentBrakeActive = actBool;
+    state._lastSentBrakeMs = Date.now();
+    return true;
   }
 
   function getLabelSlope() {
@@ -201,15 +247,17 @@
     await sendCommand(state, buildFrame(0x0f, 0x00, 0x00, 0x02, 0x00), 280, false);
     state.brakeIsIdle = true;
     state.brakeLevel = 512;
-    await sendBrake(state, 512, false);
+    state._lastSentBrakeLevel = -1;
+    state._lastSentBrakeActive = null;
+    state._lastSentBrakeMs = 0;
+    await sendBrakeSmart(state, 512, false, true);
   }
 
   async function pollErgometerLoop(state, onMetricCallback) {
     await initErgometer(state);
-    var loopCounter = 0;
+    var lastStatusPollMs = 0;
 
     while (keepReading && state.connected && !state.simulating) {
-      loopCounter++;
       if (state.pendingCalRecheck) {
         state.pendingCalRecheck = false;
         await readCalibrationRegisters(state);
@@ -222,11 +270,11 @@
           var fixedB = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2600));
           state.brakeLevel = fixedB;
           el('mBrakeSub').textContent = 'Fast Wingate-bremse';
-          await sendBrake(state, fixedB, true);
+          await sendBrakeSmart(state, fixedB, true, true);
         } else {
           state.brakeLevel = 0;
           el('mBrakeSub').textContent = 'Slået fra (Turbo)';
-          await sendBrake(state, 0, false);
+          await sendBrakeSmart(state, 0, false, true);
         }
       }
 
@@ -248,10 +296,13 @@
       var watts = state.raw13a * wattScale;
       var cad = state.raw14a > 0 ? (state.raw14a / cadDiv) : 0;
 
+      var forceBrakeSync = Boolean(state.modeChanged);
       if (!turbo) {
-        if (loopCounter % 4 === 0) {
-          await sendCommand(state, buildFrame(0x39, 0x00, 0x00, 0x00, 0x00), 180, false);
-          await sendCommand(state, buildFrame(0x3c, 0xff, 0x60, 0x3d, 0x08), 180, false);
+        state.modeChanged = false;
+        if (Date.now() - lastStatusPollMs >= 850) {
+          lastStatusPollMs = Date.now();
+          await sendCommand(state, buildFrame(0x39, 0x00, 0x00, 0x00, 0x00), 170, false);
+          await sendCommand(state, buildFrame(0x3c, 0xff, 0x60, 0x3d, 0x08), 170, false);
         }
 
         if (state.mode === 'ERG') {
@@ -353,7 +404,7 @@
               }
               el('mBrakeSub').textContent = cad < 52 ? 'Blød opstart' : 'ERG tilpasser...';
             }
-            await sendBrake(state, state.brakeLevel, true);
+            await sendBrakeSmart(state, state.brakeLevel, true, forceBrakeSync);
           } else {
             state.brakeIsIdle = true;
             state.isCoasting = false;
@@ -362,20 +413,21 @@
             state.ergSteadyCount = 0;
             state.brakeLevel = 512;
             el('mBrakeSub').textContent = 'Hvile (sluppet)';
-            await sendBrake(state, 512, false);
+            await sendBrakeSmart(state, 512, false, forceBrakeSync);
           }
         } else if (state.mode === 'MANUAL') {
           state.brakeIsIdle = false;
           state.brakeLevel = state.manualBrake;
           el('mBrakeSub').textContent = 'Fast manuel';
-          await sendBrake(state, state.brakeLevel, true);
+          await sendBrakeSmart(state, state.brakeLevel, true, forceBrakeSync);
         }
-      } else if (loopCounter % 25 === 0) {
-        await sendCommand(state, buildFrame(0x39, 0x00, 0x00, 0x00, 0x00), 150, true);
+      } else if (Date.now() - lastStatusPollMs >= 1500) {
+        lastStatusPollMs = Date.now();
+        await sendCommand(state, buildFrame(0x39, 0x00, 0x00, 0x00, 0x00), 140, true);
       }
 
       onMetricCallback(watts, cad, state.raw14b, Boolean(r13 && r14));
-      await sleep(turbo ? 4 : 85);
+      await sleep(turbo ? 2 : 45);
     }
   }
 
@@ -408,6 +460,7 @@
 
   async function disconnectSerial(state, setStatusFn) {
     keepReading = false;
+    notifyRxData();
     if (state.simulating) {
       clearTimeout(state.simTimer);
       state.simulating = false;

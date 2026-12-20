@@ -130,10 +130,12 @@
     var cards = window.SRM.metrics.renderSummaryCardsHtml(s).replace(/res-item/g, 'p-box');
     var stagesHtml = '';
     if (s.stages && s.stages.length > 0) {
-      stagesHtml = '<h3>Trin-oversigt</h3><table><thead><tr><th>Trin</th><th>Mål (W)</th><th>Faktisk Gns (W)</th><th>Kadence (RPM)</th><th>Puls (BPM)</th></tr></thead><tbody>';
+      stagesHtml = '<h3>Trin- &amp; Blok-oversigt</h3><table><thead><tr><th>Trin / Blok</th><th>Mål / Bremse</th><th>Tidsvægtet Gns (W)</th><th>Stabil slutfase (W)</th><th>Kadence (RPM)</th><th>Puls (BPM)</th></tr></thead><tbody>';
       for (var i = 0; i < s.stages.length; i++) {
         var st = s.stages[i];
-        stagesHtml += '<tr><td>Trin ' + st.stage + '</td><td>' + st.targetW + ' W</td><td>' + st.avgW + ' W</td><td>' + st.avgCad + ' RPM</td><td>' + (st.avgHr || '--') + '</td></tr>';
+        var tLbl = st.targetLabel || (st.targetW ? (st.targetW + ' W') : '--');
+        var stSteady = st.steadyW !== undefined ? (st.steadyW + ' W') : '--';
+        stagesHtml += '<tr><td>Trin ' + escapeHtml(String(st.stage)) + '</td><td>' + escapeHtml(tLbl) + '</td><td>' + st.avgW + ' W</td><td>' + stSteady + '</td><td>' + st.avgCad + ' RPM</td><td>' + (st.avgHr || '--') + '</td></tr>';
       }
       stagesHtml += '</tbody></table>';
     }
@@ -152,7 +154,7 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: '9.4.0',
+      version: '9.13.0',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,
@@ -160,7 +162,8 @@
         wattScale: el('wattScale').value,
         cadDiv: el('cadDiv').value,
         hrDiv: el('hrDiv') ? el('hrDiv').value : '32',
-        athleteWeight: el('athleteWeight').value
+        athleteWeight: el('athleteWeight').value,
+        ftp: el('ftpInput') ? el('ftpInput').value : '250'
       },
       testCount: all.length,
       tests: all

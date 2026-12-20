@@ -9,6 +9,13 @@
     connected: false,
     simulating: false,
     mode: 'ERG',
+    activeTab: 'ERG',
+    loadedWorkout: null,
+    workoutActive: false,
+    workoutBlockIdx: 0,
+    workoutSecInBlock: 0,
+    workoutTotalElapsedS: 0,
+    workoutTimer: null,
     modeChanged: false,
     brakeIsIdle: true,
     targetWatts: 120,
@@ -28,6 +35,7 @@
     rollingBuffer: [],
     cadence: 0,
     hrBpm: 0,
+    showHr: false,
     peakWatts: 0,
     best5sLive: 0,
     sampleHz: 0,
@@ -36,6 +44,9 @@
     recording: false,
     recStartTime: 0,
     lastDraftSaveMs: 0,
+    draftFlushedIdx: 0,
+    draftChunkSeq: 0,
+    _draftSavePromise: null,
     currentTestName: '',
     currentTestType: 'GENERAL',
     samples: [],
@@ -67,9 +78,32 @@
   };
 
   var activeDetailTest = null;
-  var deferredInstallPrompt = null;
   var canvas = el('chart');
   var stepCanvas = el('stepCanvas');
+
+  var wakeLockSentinel = null;
+
+  async function syncWakeLock() {
+    var shouldHold = Boolean(state.connected || state.recording);
+    if (!('wakeLock' in navigator)) return;
+    if (shouldHold) {
+      if (wakeLockSentinel && !wakeLockSentinel.released) return;
+      if (document.visibilityState === 'visible') {
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+        } catch (e) {}
+      }
+    } else if (wakeLockSentinel) {
+      try { await wakeLockSentinel.release(); } catch (e) {}
+      wakeLockSentinel = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && (state.connected || state.recording)) {
+      syncWakeLock();
+    }
+  });
 
   function setStatus(connected, text) {
     state.connected = connected;
@@ -78,12 +112,42 @@
     el('statusDot').className = 'status-dot' + (connected ? ' on' : '');
     el('statusText').textContent = text;
     if (!connected) el('hzBadge').style.display = 'none';
+    syncWakeLock();
   }
 
   function refreshTimeCard() {
     var recElapsed = state.recording ? Math.floor((Date.now() - state.recStartTime) / 1000) : 0;
+    if (el('riderRecBadge')) {
+      if (state.recording) {
+        el('riderRecBadge').className = 'rider-rec-badge recording';
+        el('riderRecBadge').innerHTML = '&#9679; OPTAGER (' + formatTime(recElapsed) + ')';
+        if (el('riderRecToggleBtn')) {
+          el('riderRecToggleBtn').innerHTML = '&#9632; Stop &amp; Gem';
+          el('riderRecToggleBtn').className = 'btn-warn';
+        }
+      } else {
+        el('riderRecBadge').className = 'rider-rec-badge idle';
+        el('riderRecBadge').innerHTML = '&#9679; IKKE OPTAGER';
+        if (el('riderRecToggleBtn')) {
+          el('riderRecToggleBtn').innerHTML = '&#9679; Start Optagelse';
+          el('riderRecToggleBtn').className = 'btn-danger';
+        }
+      }
+    }
+    var timeRunning = Boolean(state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
+    if (el('addMarkerBtn')) el('addMarkerBtn').disabled = !timeRunning;
+    if (el('riderMarkerBtn')) el('riderMarkerBtn').disabled = !timeRunning;
 
-    if (state.perfActive) {
+    if (state.workoutActive && state.loadedWorkout) {
+      var curBlk = state.loadedWorkout.blocks[state.workoutBlockIdx];
+      var leftBlk = curBlk ? Math.max(0, curBlk.durationSec - state.workoutSecInBlock) : 0;
+      el('mTimeLabel').textContent = 'Protokol (' + (state.workoutBlockIdx + 1) + '/' + state.loadedWorkout.blocks.length + ')';
+      el('mTime').textContent = formatTime(leftBlk);
+      el('mTimeSub').textContent = curBlk ? (curBlk.label + (curBlk.cadence ? (' • Mål: ' + curBlk.cadence + ' RPM') : '')) : '';
+      if (el('mCadSub') && curBlk) {
+        el('mCadSub').textContent = curBlk.cadence ? ('Mål: ' + curBlk.cadence + ' RPM') : ' ';
+      }
+    } else if (state.perfActive) {
       if (state.perfLeadInLeft > 0) {
         el('mTimeLabel').textContent = 'Gør klar!';
         el('mTime').textContent = '00:0' + state.perfLeadInLeft;
@@ -145,30 +209,41 @@
       state.rollingBuffer.shift();
     }
 
+    function calcBufferTimeWeighted(cutoffMs) {
+      var buf = state.rollingBuffer;
+      var nBuf = buf.length;
+      if (nBuf === 0) return { avg: state.wattsRaw, spanMs: 0, cnt: 0 };
+      var startIdx = nBuf - 1;
+      while (startIdx > 0 && buf[startIdx - 1].t >= cutoffMs) startIdx--;
+      var cnt = nBuf - startIdx;
+      if (cnt <= 1) return { avg: buf[nBuf - 1].w, spanMs: 0, cnt: cnt };
+
+      var eSum = 0, dtSum = 0, arithSum = buf[startIdx].w;
+      for (var bi = startIdx + 1; bi < nBuf; bi++) {
+        var dt = (buf[bi].t - buf[bi - 1].t) / 1000;
+        arithSum += buf[bi].w;
+        if (dt > 0 && dt <= 3.0) {
+          eSum += 0.5 * (buf[bi - 1].w + buf[bi].w) * dt;
+          dtSum += dt;
+        }
+      }
+      var avgVal = dtSum > 0.05 ? (eSum / dtSum) : (arithSum / cnt);
+      return { avg: avgVal, spanMs: buf[nBuf - 1].t - buf[startIdx].t, cnt: cnt };
+    }
+
     var winSec = Number(el('rollingWindowSelect').value) || 3;
     if (winSec <= 1) {
       state.wattsDisplay = state.wattsRaw;
       el('mWattLabel').textContent = 'Watt (Rå live)';
     } else {
-      var cutoff = now - winSec * 1000;
-      var rSum = 0, rCnt = 0;
-      for (var i = state.rollingBuffer.length - 1; i >= 0; i--) {
-        if (state.rollingBuffer[i].t < cutoff) break;
-        rSum += state.rollingBuffer[i].w;
-        rCnt++;
-      }
-      state.wattsDisplay = rCnt > 0 ? Math.round(rSum / rCnt) : state.wattsRaw;
+      var rw = calcBufferTimeWeighted(now - winSec * 1000);
+      state.wattsDisplay = Math.round(rw.avg);
       el('mWattLabel').textContent = 'Watt (' + winSec + 's gns.)';
     }
 
-    var cut5 = now - 5000, s5 = 0, c5 = 0;
-    for (var j = state.rollingBuffer.length - 1; j >= 0; j--) {
-      if (state.rollingBuffer[j].t < cut5) break;
-      s5 += state.rollingBuffer[j].w;
-      c5++;
-    }
-    if (c5 >= 3) {
-      var cur5 = Math.round(s5 / c5);
+    var r5 = calcBufferTimeWeighted(now - 5000);
+    if (r5.cnt >= 3 && r5.spanMs >= 4400) {
+      var cur5 = Math.round(r5.avg);
       if (cur5 > state.best5sLive) state.best5sLive = cur5;
     }
 
@@ -218,7 +293,7 @@
     var sample = {
       timestamp_ms: now,
       elapsed_s: state.recording ? ((now - state.recStartTime) / 1000).toFixed(2) : '0.00',
-      step_elapsed_s: state.stepActive ? state.stepTotalElapsedS : '',
+      step_elapsed_s: state.stepActive ? state.stepSecElapsedInStage : (state.workoutActive ? state.workoutSecInBlock : ''),
       mode: state.mode,
       target_watts: state.mode === 'ERG' ? state.targetWatts : '',
       watts: Number(wattsFloat.toFixed(1)),
@@ -231,7 +306,7 @@
       raw_0x14_a: state.raw14a,
       brake_0x23: state.brakeLevel,
       comms_ok: commsOk,
-      stage: state.stepActive ? state.stepStage : '',
+      stage: state.stepActive ? state.stepStage : (state.workoutActive ? (state.workoutBlockIdx + 1) : ''),
       marker: pendingMarker
     };
 
@@ -268,7 +343,7 @@
 
       if (now - state.lastDraftSaveMs >= 4000) {
         state.lastDraftSaveMs = now;
-        window.SRM.storage.saveActiveDraft(buildTestRecordFromCurrentState());
+        flushDraftChunk();
       }
     }
 
@@ -277,11 +352,11 @@
       c: state.cadence,
       hr: state.hrBpm || 0,
       t: state.mode === 'ERG' ? state.targetWatts : 0,
-      marker: Boolean(pendingMarker)
+      marker: false
     });
-    var maxPoints = window.SRM.protocol.isTurboPollingMode(state) ? 260 : 160;
+    var maxPoints = window.SRM.protocol.isTurboPollingMode(state) ? 260 : 180;
     while (state.graphData.length > maxPoints) state.graphData.shift();
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    window.SRM.charts.scheduleLiveChartDraw(canvas, state.graphData, true, state);
   }
 
   function buildTestRecordFromCurrentState(extraMeta) {
@@ -321,9 +396,35 @@
     };
   }
 
+  function flushDraftChunk() {
+    if (!state.recording) return;
+    var newSamples = state.samples.slice(state.draftFlushedIdx);
+    state.draftFlushedIdx = state.samples.length;
+    state.draftChunkSeq = (state.draftChunkSeq || 0) + 1;
+
+    var metaObj = {
+      name: state.currentTestName,
+      testType: state.currentTestType,
+      athleteWeight: Number(el('athleteWeight').value) || 75,
+      createdAt: state.recStartTime,
+      stepConfig: {
+        startW: Number(el('stepStart').value) || 100,
+        incW: Number(el('stepInc').value) || 30,
+        durS: Number(el('stepDur').value) || 180
+      },
+      finalStage: state.stepStage,
+      finalSecInStage: state.stepSecElapsedInStage,
+      markers: state.markers.slice(),
+      qcWarnings: state.qc.recWarnings,
+      qcFlags: Object.keys(state.qc.recFlags)
+    };
+    state._draftSavePromise = window.SRM.storage.appendDraftChunk(metaObj, newSamples, state.draftChunkSeq);
+  }
+
   function hidePreviousTestBanner(resetGraph) {
     if (el('liveResultBanner')) el('liveResultBanner').style.display = 'none';
     if (el('liveResultGrid')) el('liveResultGrid').innerHTML = '';
+    if (el('liveResultStages')) el('liveResultStages').innerHTML = '';
     if (resetGraph) {
       state.graphData = [];
       window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
@@ -348,12 +449,17 @@
     if (el('mPeak5sSub')) el('mPeak5sSub').textContent = 'Best 5s: 0 W';
     state.recStartTime = Date.now();
     state.lastDraftSaveMs = Date.now();
+    state.draftFlushedIdx = 0;
+    state.draftChunkSeq = 0;
+    state._draftSavePromise = window.SRM.storage.clearActiveDraft();
     state.recording = true;
+    syncWakeLock();
     state.qc.recWarnings = 0;
     state.qc.recFlags = {};
 
     el('sampleCount').textContent = '0';
     el('markerCount').textContent = '0';
+    updateMarkerButtonsUI('');
     el('qcWarnCount').textContent = '0';
     el('recStartBtn').disabled = true;
     el('recStopBtn').disabled = false;
@@ -368,13 +474,18 @@
   async function stopAndSaveRecording(extraMeta) {
     if (!state.recording) return null;
     state.recording = false;
+    syncWakeLock();
     el('recStartBtn').disabled = false;
     el('recStopBtn').disabled = true;
     el('addMarkerBtn').disabled = true;
     el('recStateHint').textContent = '(Gemt under Tests)';
-    el('recStateHint').style.color = '#94a3b8';
+    el('recStateHint').style.color = 'var(--muted)';
     refreshTimeCard();
 
+    if (state._draftSavePromise) {
+      try { await state._draftSavePromise; } catch (e) {}
+      state._draftSavePromise = null;
+    }
     await window.SRM.storage.clearActiveDraft();
 
     if (state.samples.length > 0) {
@@ -394,42 +505,141 @@
     el('liveResultBanner').style.display = 'block';
     el('liveResultTitle').textContent = 'Færdig: ' + record.name;
     el('liveResultGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(record.summary);
+    if (el('liveResultStages')) {
+      el('liveResultStages').innerHTML = window.SRM.metrics.renderStagesTableHtml(record.summary.stages);
+    }
+  }
+
+  var _markerFlashTimer = null;
+
+  function updateMarkerButtonsUI(flashText) {
+    var cnt = state.markers.length;
+    var normalLabel = cnt > 0 ? ('+ Markør (M) • ' + cnt) : '+ Markør (M)';
+    var riderLabel = cnt > 0 ? ('+ Markør (' + cnt + ')') : '+ Markør';
+    if (el('addMarkerBtn')) {
+      el('addMarkerBtn').textContent = flashText || normalLabel;
+      el('addMarkerBtn').classList.toggle('marker-flash', Boolean(flashText));
+    }
+    if (el('riderMarkerBtn')) {
+      el('riderMarkerBtn').textContent = flashText || riderLabel;
+      el('riderMarkerBtn').classList.toggle('marker-flash', Boolean(flashText));
+    }
   }
 
   function addMarker(customLabel) {
-    if (!state.recording) return;
-    var elapsed = ((Date.now() - state.recStartTime) / 1000).toFixed(1);
-    var lbl = customLabel || ('M' + (state.markers.length + 1) + '@' + elapsed + 's');
+    var timeRunning = Boolean(state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
+    if (!timeRunning) return;
+
+    var elapsedNum = 0;
+    if (state.recording) elapsedNum = (Date.now() - state.recStartTime) / 1000;
+    else if (state.stepActive) elapsedNum = state.stepTotalElapsedS;
+    else if (state.workoutActive) elapsedNum = state.workoutTotalElapsedS;
+    else if (state.perfActive) elapsedNum = state.perfElapsedMs / 1000;
+    else if (state.sprintActive) elapsedNum = Math.max(0, state.sprintTotalS - state.sprintLeftS);
+
+    var elapsed = elapsedNum.toFixed(1);
+    var mNum = state.markers.length + 1;
+    var shortLbl = customLabel ? String(customLabel).split('@')[0] : ('M' + mNum);
+    var lbl = customLabel || (shortLbl + '@' + elapsed + 's');
+
     state.markers.push({ elapsed_s: elapsed, label: lbl, watts: state.wattsRaw, stage: state.stepStage || '' });
-    state._pendingMarkerLabel = lbl;
-    el('markerCount').textContent = state.markers.length;
-    playBeep(1100, 80, 'triangle');
+    if (el('markerCount')) el('markerCount').textContent = state.markers.length;
+
+    // Gem markøren i det seneste sample hvis optagelse kører og data lige er landet, ellers på næste sample
+    if (state.recording) {
+      if (state.samples.length > 0 && !state.samples[state.samples.length - 1].marker && (Date.now() - state.samples[state.samples.length - 1].timestamp_ms) < 1200) {
+        state.samples[state.samples.length - 1].marker = lbl;
+      } else {
+        state._pendingMarkerLabel = lbl;
+      }
+    }
+
+    // Tegn straks markøren på live-grafen (uden at vente på næste serielle pakke!)
+    if (state.graphData.length > 0 && !state.graphData[state.graphData.length - 1].marker) {
+      state.graphData[state.graphData.length - 1].marker = shortLbl;
+    } else {
+      state.graphData.push({
+        w: state.wattsDisplay || 0,
+        c: state.cadence || 0,
+        hr: state.hrBpm || 0,
+        t: state.mode === 'ERG' ? state.targetWatts : 0,
+        marker: shortLbl
+      });
+    }
+    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+
+    // Tydelig visuel kvittering på begge markør-knapper
+    if (_markerFlashTimer) clearTimeout(_markerFlashTimer);
+    updateMarkerButtonsUI('✓ ' + shortLbl + ' sat');
+    _markerFlashTimer = setTimeout(function () {
+      updateMarkerButtonsUI('');
+    }, 1100);
+
+    playBeep(1100, 90, 'triangle');
   }
 
-  function applyMode(mode) {
+  function selectControlTab(tabName) {
+    state.activeTab = tabName;
+    el('tabErg').classList.toggle('active', tabName === 'ERG');
+    el('tabStep').classList.toggle('active', tabName === 'STEP');
+    el('tabImport').classList.toggle('active', tabName === 'IMPORT');
+    el('tabPerf').classList.toggle('active', tabName === 'PERF');
+    el('tabManual').classList.toggle('active', tabName === 'MANUAL');
+    el('tabFree').classList.toggle('active', tabName === 'FREE');
+
+    el('panelErg').style.display = tabName === 'ERG' ? 'block' : 'none';
+    el('panelStep').style.display = tabName === 'STEP' ? 'block' : 'none';
+    el('panelImport').style.display = tabName === 'IMPORT' ? 'block' : 'none';
+    el('panelPerf').style.display = tabName === 'PERF' ? 'block' : 'none';
+    el('panelManual').style.display = tabName === 'MANUAL' ? 'block' : 'none';
+    el('panelFree').style.display = tabName === 'FREE' ? 'block' : 'none';
+
+    if (tabName === 'IMPORT') {
+      if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
+        el('stepVisualWrap').style.display = 'none';
+      }
+    } else if (tabName === 'STEP') {
+      applyMode('ERG', true);
+      window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    } else {
+      applyMode(tabName, true);
+    }
+  }
+
+  function applyMode(mode, keepTab) {
     state.mode = mode;
     state.modeChanged = true;
     state.brakeIsIdle = true;
 
-    el('tabErg').classList.toggle('active', mode === 'ERG');
-    el('tabPerf').classList.toggle('active', mode === 'PERF');
-    el('tabManual').classList.toggle('active', mode === 'MANUAL');
-    el('tabFree').classList.toggle('active', mode === 'FREE');
+    if (!keepTab) {
+      state.activeTab = mode;
+      el('tabErg').classList.toggle('active', mode === 'ERG');
+      el('tabStep').classList.toggle('active', false);
+      el('tabImport').classList.toggle('active', false);
+      el('tabPerf').classList.toggle('active', mode === 'PERF');
+      el('tabManual').classList.toggle('active', mode === 'MANUAL');
+      el('tabFree').classList.toggle('active', mode === 'FREE');
 
-    el('panelErg').style.display = mode === 'ERG' ? 'block' : 'none';
-    el('panelPerf').style.display = mode === 'PERF' ? 'block' : 'none';
-    el('panelManual').style.display = mode === 'MANUAL' ? 'block' : 'none';
-    el('panelFree').style.display = mode === 'FREE' ? 'block' : 'none';
+      el('panelErg').style.display = mode === 'ERG' ? 'block' : 'none';
+      el('panelStep').style.display = 'none';
+      el('panelImport').style.display = 'none';
+      el('panelPerf').style.display = mode === 'PERF' ? 'block' : 'none';
+      el('panelManual').style.display = mode === 'MANUAL' ? 'block' : 'none';
+      el('panelFree').style.display = mode === 'FREE' ? 'block' : 'none';
+    }
 
+    if (!keepTab && state.workoutActive) stopWorkout(false);
     if (mode !== 'ERG' && state.stepActive) stopStepTest(false, false);
     if (mode !== 'PERF' && state.perfActive) abortPerfProtocol();
 
-    el('mTarget').textContent = mode === 'ERG' ? state.targetWatts : (mode === 'MANUAL' ? 'MAN' : (mode === 'PERF' ? 'MAX' : 'FRI'));
+    el('mTarget').textContent = mode === 'ERG' ? state.targetWatts : (mode === 'MANUAL' ? ('B' + state.manualBrake) : (mode === 'PERF' ? 'MAX' : 'FRI'));
     el('mStageSub').textContent = mode === 'ERG' ? 'Fast mål' : (mode === 'PERF' ? 'All-Out Protokol' : (mode === 'MANUAL' ? 'Fast bremse' : 'Fri Turbo'));
 
     window.SRM.charts.updateTargetAccuracyUI(state);
     refreshTimeCard();
-    window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
+      window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    }
     window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
   }
 
@@ -507,7 +717,10 @@
       stopStepTest(true, el('stepPurpose').value === 'MAX');
       return;
     }
+    if (state.workoutActive) stopWorkout(false);
+    if (state.perfActive) abortPerfProtocol();
     hidePreviousTestBanner(true);
+    if (state.mode !== 'ERG') applyMode('ERG', true);
     var startW = Number(el('stepStart').value) || 100;
     var incW = Number(el('stepInc').value) || 30;
     var durS = Math.max(5, Number(el('stepDur').value) || 180);
@@ -577,6 +790,8 @@
   }
 
   function startPerfProtocol(type, durationSec, titlePrefix) {
+    if (state.workoutActive) stopWorkout(false);
+    if (state.stepActive) stopStepTest(false, false);
     if (state.perfActive) abortPerfProtocol();
     applyMode('PERF');
     state.modeChanged = true;
@@ -666,9 +881,190 @@
     refreshTimeCard();
   }
 
+
+  function loadParsedWorkout(wk) {
+    if (!wk || !wk.blocks || wk.blocks.length === 0) {
+      window.SRM.utils.showError('Kunne ikke finde nogen gyldige blokke i træningen.');
+      return;
+    }
+    window.SRM.utils.showError('');
+    state.loadedWorkout = wk;
+    var totS = window.SRM.workout.totalDurationSec(wk);
+    el('workoutLoadedInfo').innerHTML =
+      '<strong style="color:#4ade80;">Indlæst: ' + escapeHtml(wk.name) + '</strong> (' +
+      escapeHtml(wk.format) + ' &bull; ' + wk.blocks.length + ' blokke &bull; ' + formatTime(totS) + ')';
+    el('workoutToggleBtn').disabled = false;
+    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
+  }
+
+  function applyWorkoutBlock(idx) {
+    if (!state.loadedWorkout || !state.loadedWorkout.blocks[idx]) return;
+    var blk = state.loadedWorkout.blocks[idx];
+    if (blk.mode === 'MANUAL') {
+      state.manualBrake = blk.brake || 1500;
+      el('manualBrakeSlider').value = state.manualBrake;
+      el('manualBrakeVal').textContent = state.manualBrake;
+      if (state.mode !== 'MANUAL') applyMode('MANUAL', true);
+      else el('mTarget').textContent = 'B' + state.manualBrake;
+    } else if (blk.mode === 'FREE') {
+      if (state.mode !== 'FREE') applyMode('FREE', true);
+    } else {
+      if (state.mode !== 'ERG') applyMode('ERG', true);
+      setTargetWatts(blk.startW);
+    }
+    el('mStageSub').textContent = blk.label || ('Blok ' + (idx + 1));
+    if (el('mCadSub')) el('mCadSub').textContent = blk.cadence ? ('Mål: ' + blk.cadence + ' RPM') : '\u00a0';
+    var totS = window.SRM.workout.totalDurationSec(state.loadedWorkout);
+    el('stepBannerInfo').textContent =
+      'Tid ' + formatTime(state.workoutTotalElapsedS) + ' / ' + formatTime(totS) +
+      ' • Blok ' + (idx + 1) + '/' + state.loadedWorkout.blocks.length + ' (' + blk.label +
+      (blk.cadence ? (' • ' + blk.cadence + ' RPM') : '') + ')';
+    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
+    refreshTimeCard();
+  }
+
+  async function stopWorkout(autoSave) {
+    if (state.workoutTimer) clearInterval(state.workoutTimer);
+    state.workoutTimer = null;
+    state.workoutActive = false;
+    el('workoutToggleBtn').textContent = 'Start Protokol';
+    el('workoutToggleBtn').className = 'btn-success';
+    el('workoutNextBtn').disabled = true;
+    if (el('mCadSub')) el('mCadSub').textContent = '\u00a0';
+    if (autoSave && el('autoRecWorkout').checked && state.recording) {
+      await stopAndSaveRecording();
+    }
+    playBeep(520, 380, 'triangle');
+    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
+    refreshTimeCard();
+  }
+
+  function advanceWorkoutBlock() {
+    if (!state.workoutActive || !state.loadedWorkout) return;
+    if (state.workoutBlockIdx + 1 >= state.loadedWorkout.blocks.length) {
+      stopWorkout(true);
+      return;
+    }
+    state.workoutBlockIdx++;
+    state.workoutSecInBlock = 0;
+    playBeep(980, 180, 'sine');
+    applyWorkoutBlock(state.workoutBlockIdx);
+  }
+
+  function toggleWorkout() {
+    if (state.workoutActive) {
+      stopWorkout(true);
+      return;
+    }
+    if (!state.loadedWorkout || !state.loadedWorkout.blocks.length) return;
+    if (state.stepActive) stopStepTest(false, false);
+    if (state.perfActive) abortPerfProtocol();
+    hidePreviousTestBanner(true);
+    state.workoutActive = true;
+    state.workoutBlockIdx = 0;
+    state.workoutSecInBlock = 0;
+    state.workoutTotalElapsedS = 0;
+
+    if (el('autoRecWorkout').checked && !state.recording) {
+      startRecording(state.loadedWorkout.name, 'WORKOUT');
+    }
+
+    el('workoutToggleBtn').textContent = 'Stop Protokol';
+    el('workoutToggleBtn').className = 'btn-danger';
+    el('workoutNextBtn').disabled = false;
+    playBeep(880, 180, 'sine');
+    applyWorkoutBlock(0);
+
+    state.workoutTimer = setInterval(function () {
+      if (!state.workoutActive || !state.loadedWorkout) return;
+      state.workoutTotalElapsedS++;
+      state.workoutSecInBlock++;
+      var blk = state.loadedWorkout.blocks[state.workoutBlockIdx];
+
+      // Linear ramp interpolation for ERG ramp blocks
+      if (blk.mode === 'ERG' && blk.startW !== blk.endW && blk.durationSec > 1) {
+        var frac = Math.min(1, state.workoutSecInBlock / blk.durationSec);
+        setTargetWatts(blk.startW + (blk.endW - blk.startW) * frac);
+      }
+
+      var left = blk.durationSec - state.workoutSecInBlock;
+      if (left === 10 && blk.durationSec >= 20) playBeep(660, 90, 'sine');
+      if (left <= 3 && left > 0) playBeep(740, 80, 'sine');
+
+      if (state.workoutSecInBlock >= blk.durationSec) {
+        advanceWorkoutBlock();
+        return;
+      }
+      refreshTimeCard();
+    }, 1000);
+  }
+
+
+  function applyAppearanceUI() {
+    if (window.SRM.charts.invalidateThemeCache) window.SRM.charts.invalidateThemeCache();
+    var theme = document.documentElement.getAttribute('data-theme') || 'dark';
+    var skin = document.documentElement.getAttribute('data-skin') || 'lab';
+    var brand = (el('brandNameInput') && el('brandNameInput').value.trim()) || 'SRM Lab';
+
+    if (el('brandTitleText')) el('brandTitleText').textContent = brand;
+    if (el('themeToggleBtn')) el('themeToggleBtn').innerHTML = theme === 'dark' ? '&#9728;' : '&#9790;';
+    if (el('themeDarkBtn')) el('themeDarkBtn').classList.toggle('active', theme === 'dark');
+    if (el('themeLightBtn')) el('themeLightBtn').classList.toggle('active', theme === 'light');
+    if (el('skinLabBtn')) el('skinLabBtn').classList.toggle('active', skin === 'lab');
+    if (el('skinSrmBtn')) el('skinSrmBtn').classList.toggle('active', skin === 'srm');
+
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      var bgCol = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0f172a';
+      metaTheme.setAttribute('content', bgCol);
+    }
+
+    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
+      window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    }
+  }
+
+  function applyShowHrUI() {
+    state.showHr = el('showHrToggle') ? el('showHrToggle').checked : false;
+    if (el('hrMetricCard')) {
+      el('hrMetricCard').style.display = state.showHr ? 'block' : 'none';
+    }
+    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+  }
+
+  async function renderRecentTests(all) {
+    var sec = el('recentTestsSection');
+    var listEl = el('recentTestsList');
+    if (!sec || !listEl) return;
+    if (!all || all.length === 0) {
+      sec.style.display = 'none';
+      listEl.innerHTML = '';
+      return;
+    }
+    sec.style.display = 'block';
+    var top3 = all.slice(0, 3);
+    var html = '';
+    for (var i = 0; i < top3.length; i++) {
+      var t = top3[i];
+      html += '<div class="recent-item">' +
+        '<div class="recent-item-meta">' +
+          '<strong>' + escapeHtml(t.name) + '</strong>' +
+          '<span>' + t.durationS + 's &bull; Gns ' + t.avgWatts + ' W &bull; Peak ' + t.peakWatts + ' W</span>' +
+        '</div>' +
+        '<div class="recent-item-btns">' +
+          '<button type="button" data-recent-action="csv" data-id="' + t.id + '">CSV</button>' +
+          '<button type="button" data-recent-action="tcx" data-id="' + t.id + '">TCX</button>' +
+        '</div>' +
+      '</div>';
+    }
+    listEl.innerHTML = html;
+  }
+
   async function updateNavTestCount() {
     var all = await window.SRM.storage.getAllTestRecords();
     el('navTestCount').textContent = all.length;
+    renderRecentTests(all);
   }
 
   async function renderTestsList() {
@@ -737,8 +1133,123 @@
     el('calWarnBanner').style.display = 'none';
   });
 
-  el('riderModeBtn').addEventListener('click', function () { document.body.classList.toggle('rider-mode'); });
-  el('exitRiderBtn').addEventListener('click', function () { document.body.classList.remove('rider-mode'); });
+  if (el('themeToggleBtn')) {
+    el('themeToggleBtn').addEventListener('click', function () {
+      var cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
+      applyAppearanceUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('themeDarkBtn')) {
+    el('themeDarkBtn').addEventListener('click', function () {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      applyAppearanceUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('themeLightBtn')) {
+    el('themeLightBtn').addEventListener('click', function () {
+      document.documentElement.setAttribute('data-theme', 'light');
+      applyAppearanceUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('skinLabBtn')) {
+    el('skinLabBtn').addEventListener('click', function () {
+      document.documentElement.setAttribute('data-skin', 'lab');
+      applyAppearanceUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('skinSrmBtn')) {
+    el('skinSrmBtn').addEventListener('click', function () {
+      document.documentElement.setAttribute('data-skin', 'srm');
+      applyAppearanceUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('brandNameInput')) {
+    el('brandNameInput').addEventListener('input', function () {
+      applyAppearanceUI();
+    });
+  }
+
+  function setRiderMode(enable) {
+    document.body.classList.toggle('rider-mode', enable);
+    setTimeout(redrawAllVisibleCharts, 30);
+    if (enable) {
+      var docEl = document.documentElement;
+      if (!document.fullscreenElement && docEl) {
+        var req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+        if (req) {
+          try {
+            var p = req.call(docEl);
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          } catch (e) {}
+        }
+      }
+    } else {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        var exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) {
+          try {
+            var pe = exit.call(document);
+            if (pe && typeof pe.catch === 'function') pe.catch(function () {});
+          } catch (e) {}
+        }
+      }
+    }
+  }
+
+  function redrawAllVisibleCharts() {
+    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
+      window.SRM.charts.drawStepStaircase(stepCanvas, state);
+    }
+    if (activeDetailTest && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
+      var dSeries = [];
+      for (var k = 0; k < activeDetailTest.samples.length; k++) {
+        var s = activeDetailTest.samples[k];
+        dSeries.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
+      }
+      window.SRM.charts.drawLiveChart(el('detailChart'), dSeries, false, state);
+    }
+  }
+
+  var _resizeRaf = false;
+  window.addEventListener('resize', function () {
+    if (_resizeRaf) return;
+    _resizeRaf = true;
+    var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+    raf(function () {
+      _resizeRaf = false;
+      redrawAllVisibleCharts();
+    });
+  });
+
+  document.addEventListener('fullscreenchange', function () {
+    if (!document.fullscreenElement && document.body.classList.contains('rider-mode')) {
+      document.body.classList.remove('rider-mode');
+    }
+    setTimeout(redrawAllVisibleCharts, 40);
+  });
+
+  el('riderModeBtn').addEventListener('click', function () {
+    setRiderMode(!document.body.classList.contains('rider-mode'));
+  });
+  el('exitRiderBtn').addEventListener('click', function () {
+    setRiderMode(false);
+  });
+  if (el('riderRecToggleBtn')) {
+    el('riderRecToggleBtn').addEventListener('click', function () {
+      if (state.recording) stopAndSaveRecording();
+      else startRecording('Test', 'GENERAL');
+    });
+  }
+  if (el('riderMarkerBtn')) {
+    el('riderMarkerBtn').addEventListener('click', function () { addMarker(); });
+  }
 
   el('soundToggleBtn').addEventListener('click', function () {
     var next = !window.SRM.audio.isEnabled();
@@ -750,11 +1261,82 @@
 
   el('athleteWeight').addEventListener('change', window.SRM.storage.saveSettings);
   el('rollingWindowSelect').addEventListener('change', window.SRM.storage.saveSettings);
+  if (el('ftpInput')) {
+    el('ftpInput').addEventListener('change', window.SRM.storage.saveSettings);
+  }
+  if (el('showHrToggle')) {
+    el('showHrToggle').addEventListener('change', function () {
+      applyShowHrUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('seeAllTestsLink')) {
+    el('seeAllTestsLink').addEventListener('click', function () { switchView('tests'); });
+  }
+  if (el('recentTestsList')) {
+    el('recentTestsList').addEventListener('click', async function (e) {
+      var btn = e.target;
+      if (!btn || !btn.getAttribute) return;
+      var act = btn.getAttribute('data-recent-action');
+      if (!act) return;
+      var id = Number(btn.getAttribute('data-id'));
+      var all = await window.SRM.storage.getAllTestRecords();
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].id === id) {
+          var safe = (all[i].name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+          if (act === 'csv') window.SRM.exporter.downloadCSV(safe + '.csv', all[i].samples);
+          else if (act === 'tcx') window.SRM.exporter.downloadTCX(safe + '.tcx', all[i]);
+          break;
+        }
+      }
+    });
+  }
 
-  el('tabErg').addEventListener('click', function () { applyMode('ERG'); });
-  el('tabPerf').addEventListener('click', function () { applyMode('PERF'); });
-  el('tabManual').addEventListener('click', function () { applyMode('MANUAL'); });
-  el('tabFree').addEventListener('click', function () { applyMode('FREE'); });
+  el('tabErg').addEventListener('click', function () { selectControlTab('ERG'); });
+  el('tabStep').addEventListener('click', function () { selectControlTab('STEP'); });
+  el('tabImport').addEventListener('click', function () { selectControlTab('IMPORT'); });
+  el('tabPerf').addEventListener('click', function () { selectControlTab('PERF'); });
+  el('tabManual').addEventListener('click', function () { selectControlTab('MANUAL'); });
+  el('tabFree').addEventListener('click', function () { selectControlTab('FREE'); });
+
+  el('importWorkoutFileBtn').addEventListener('click', function () { el('importWorkoutFile').click(); });
+  el('importWorkoutFile').addEventListener('change', async function (e) {
+    if (!e.target.files || !e.target.files[0]) return;
+    var f = e.target.files[0];
+    try {
+      var txt = await f.text();
+      el('workoutTextInput').value = txt;
+      var wk = window.SRM.workout.parseWorkoutAuto(txt, f.name, Number(el('ftpInput').value) || 250);
+      loadParsedWorkout(wk);
+    } catch (err) {
+      window.SRM.utils.showError('Import-fejl: ' + err.message);
+    }
+    e.target.value = '';
+  });
+
+  el('parseWorkoutTextBtn').addEventListener('click', function () {
+    try {
+      var wk = window.SRM.workout.parseWorkoutAuto(el('workoutTextInput').value, 'Tekst-protokol', Number(el('ftpInput').value) || 250);
+      loadParsedWorkout(wk);
+    } catch (err) {
+      window.SRM.utils.showError('Parse-fejl: ' + err.message);
+    }
+  });
+
+  el('loadCalManualBtn').addEventListener('click', function () {
+    var p = window.SRM.workout.PRESETS.cal_manual;
+    el('workoutTextInput').value = p.text;
+    loadParsedWorkout(window.SRM.workout.parseWorkoutAuto(p.text, p.name, Number(el('ftpInput').value) || 250));
+  });
+
+  el('loadCalErgBtn').addEventListener('click', function () {
+    var p = window.SRM.workout.PRESETS.cal_erg;
+    el('workoutTextInput').value = p.text;
+    loadParsedWorkout(window.SRM.workout.parseWorkoutAuto(p.text, p.name, Number(el('ftpInput').value) || 250));
+  });
+
+  el('workoutToggleBtn').addEventListener('click', toggleWorkout);
+  el('workoutNextBtn').addEventListener('click', advanceWorkoutBlock);
 
   el('perfLoadMode').addEventListener('change', function () {
     el('perfBrakeVal').style.display = el('perfLoadMode').value === 'TORQUE' ? 'inline-block' : 'none';
@@ -864,6 +1446,18 @@
     el('qcChevron').innerHTML = open ? '&#9650; Luk' : '&#9660; Detaljer';
   });
 
+  function selectSettingsTab(tab) {
+    if (el('sTabHardware')) el('sTabHardware').classList.toggle('active', tab === 'hardware');
+    if (el('sTabAppearance')) el('sTabAppearance').classList.toggle('active', tab === 'appearance');
+    if (el('sTabBackup')) el('sTabBackup').classList.toggle('active', tab === 'backup');
+    if (el('sPanelHardware')) el('sPanelHardware').style.display = tab === 'hardware' ? 'block' : 'none';
+    if (el('sPanelAppearance')) el('sPanelAppearance').style.display = tab === 'appearance' ? 'block' : 'none';
+    if (el('sPanelBackup')) el('sPanelBackup').style.display = tab === 'backup' ? 'block' : 'none';
+  }
+  if (el('sTabHardware')) el('sTabHardware').addEventListener('click', function () { selectSettingsTab('hardware'); });
+  if (el('sTabAppearance')) el('sTabAppearance').addEventListener('click', function () { selectSettingsTab('appearance'); });
+  if (el('sTabBackup')) el('sTabBackup').addEventListener('click', function () { selectSettingsTab('backup'); });
+
   el('settingsBtn').addEventListener('click', function () {
     el('backupStatusMsg').textContent = '';
     el('settingsModal').classList.add('open');
@@ -946,10 +1540,13 @@
         { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
       );
       el('detailMetricsGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(sumObj);
+      if (el('detailStagesWrap')) {
+        el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages);
+      }
       var series = [];
       for (var k = 0; k < test.samples.length; k++) {
         var s = test.samples[k];
-        series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: Boolean(s.marker) });
+        series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
       }
       window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
     } else if (action === 'csv' && test) {
@@ -999,14 +1596,14 @@
     } else if (e.code === 'ArrowDown' && state.mode === 'ERG') {
       e.preventDefault();
       setTargetWatts(state.targetWatts - 10);
-    } else if ((e.key === 'm' || e.key === 'M') && state.recording) {
+    } else if ((e.key === 'm' || e.key === 'M') && (state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive)) {
       addMarker();
     } else if ((e.key === 'n' || e.key === 'N') && state.stepActive) {
       advanceStepStage();
     } else if (e.key === 'f' || e.key === 'F') {
-      document.body.classList.toggle('rider-mode');
+      setRiderMode(!document.body.classList.contains('rider-mode'));
     } else if (e.code === 'Escape' && document.body.classList.contains('rider-mode')) {
-      document.body.classList.remove('rider-mode');
+      setRiderMode(false);
     }
   });
 
@@ -1033,142 +1630,10 @@
     }
   }
 
-  // PWA Service Worker & Install Prompt
-  function initPWA() {
-    var swRegistration = null;
-    var waitingWorker = null;
-    var refreshing = false;
-
-    function refreshGearDot() {
-      var dot = el('installDot');
-      if (!dot) return;
-      if (waitingWorker) {
-        dot.style.display = 'block';
-        dot.classList.add('update-ready');
-      } else if (deferredInstallPrompt) {
-        dot.style.display = 'block';
-        dot.classList.remove('update-ready');
-      } else {
-        dot.style.display = 'none';
-        dot.classList.remove('update-ready');
-      }
-    }
-
-    function setInstallAvailable(avail) {
-      if (el('pwaInstallSection')) el('pwaInstallSection').style.display = avail ? 'flex' : 'none';
-      refreshGearDot();
-    }
-
-    function showUpdateReady(worker) {
-      waitingWorker = worker;
-      if (el('updatePwaBtn')) el('updatePwaBtn').style.display = 'inline-block';
-      if (el('applyUpdateModalBtn')) el('applyUpdateModalBtn').style.display = 'inline-block';
-      if (el('updateStatusMsg')) {
-        el('updateStatusMsg').textContent = 'Ny version hentet og klar! Klik for at opdatere.';
-        el('updateStatusMsg').style.color = '#f59e0b';
-      }
-      refreshGearDot();
-    }
-
-    function applyWaitingUpdate() {
-      if (state.recording) {
-        var ok = window.confirm('En optagelse er i gang. Vil du gemme/stoppe optagelsen før opdatering?');
-        if (!ok) return;
-        stopAndSaveRecording();
-      }
-      if (waitingWorker) {
-        waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-      } else {
-        window.location.reload();
-      }
-    }
-
-    if (el('updatePwaBtn')) {
-      el('updatePwaBtn').addEventListener('click', applyWaitingUpdate);
-    }
-    if (el('applyUpdateModalBtn')) {
-      el('applyUpdateModalBtn').addEventListener('click', applyWaitingUpdate);
-    }
-
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-      navigator.serviceWorker.addEventListener('controllerchange', function () {
-        if (refreshing) return;
-        refreshing = true;
-        window.location.reload();
-      });
-
-      navigator.serviceWorker.register('./sw.js').then(function (reg) {
-        swRegistration = reg;
-        if (reg.waiting) {
-          showUpdateReady(reg.waiting);
-        }
-        reg.addEventListener('updatefound', function () {
-          var newWorker = reg.installing;
-          if (!newWorker) return;
-          newWorker.addEventListener('statechange', function () {
-            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              showUpdateReady(newWorker);
-            }
-          });
-        });
-      }).catch(function () {});
-    }
-
-    if (el('checkUpdateBtn')) {
-      el('checkUpdateBtn').addEventListener('click', async function () {
-        var msgEl = el('updateStatusMsg');
-        if (!swRegistration) {
-          if (msgEl) {
-            msgEl.textContent = 'Service Worker kører kun over HTTPS (GitHub Pages) eller localhost.';
-            msgEl.style.color = '#94a3b8';
-          }
-          return;
-        }
-        if (msgEl) {
-          msgEl.textContent = 'Søger efter ny version på serveren...';
-          msgEl.style.color = '#94a3b8';
-        }
-        try {
-          await swRegistration.update();
-          if (swRegistration.waiting) {
-            showUpdateReady(swRegistration.waiting);
-          } else if (!swRegistration.installing && msgEl) {
-            msgEl.textContent = 'Du kører allerede den nyeste version (v9.4.0).';
-            msgEl.style.color = '#4ade80';
-          }
-        } catch (err) {
-          if (msgEl) {
-            msgEl.textContent = 'Kunne ikke tjekke opdatering (er du offline?).';
-            msgEl.style.color = '#f59e0b';
-          }
-        }
-      });
-    }
-
-    window.addEventListener('beforeinstallprompt', function (e) {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-      setInstallAvailable(true);
-    });
-
-    if (el('installPwaBtn')) {
-      el('installPwaBtn').addEventListener('click', async function () {
-        if (!deferredInstallPrompt) return;
-        deferredInstallPrompt.prompt();
-        await deferredInstallPrompt.userChoice;
-        deferredInstallPrompt = null;
-        setInstallAvailable(false);
-      });
-    }
-
-    window.addEventListener('appinstalled', function () {
-      deferredInstallPrompt = null;
-      setInstallAvailable(false);
-    });
-  }
-
   // Init
   window.SRM.storage.loadSettings();
+  applyAppearanceUI();
+  applyShowHrUI();
   el('exhaustStopWrap').style.opacity = el('stepPurpose').value === 'MAX' ? '1' : '0.45';
   setStatus(false, 'Klar – ikke forbundet');
   window.SRM.charts.updateTargetAccuracyUI(state);
@@ -1176,5 +1641,11 @@
   window.SRM.charts.drawLiveChart(canvas, [], true, state);
   updateNavTestCount();
   checkCrashDraft();
-  initPWA();
+  if (window.SRM.pwa && window.SRM.pwa.initPWA) {
+    window.SRM.pwa.initPWA({
+      appVersion: '9.13.0',
+      isRecording: function () { return state.recording; },
+      stopAndSave: function () { return stopAndSaveRecording(); }
+    });
+  }
 })();

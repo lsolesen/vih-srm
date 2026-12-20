@@ -1,24 +1,13 @@
-# SRM Ergometer Lab (PWA)
+# SRM Ergometer Lab PWA (v9.13.0)
 
-Modulær, offline-kompatibel Progressive Web App (Vanilla HTML, CSS og JS – nul build-step) til styring og testoptagelse på **SRM High Performance Ergometer** via **Web Serial API** (`COM3`, `19200 baud`).
+Browserbaseret laboratorie-PWA (Vanilla JS/CSS, 0 eksterne afhængigheder) til styring, kalibreringstjek og højpræcisions-dataopsamling på **SRM High Performance Ergometer** via Web Serial (`COM3`, 19200 baud).
 
-## Filstruktur
-- `index.html` – Semantisk HTML-struktur og PWA-metadata
-- `manifest.webmanifest` – PWA-manifest med relative stier til GitHub Pages
-- `sw.js` – Offline-first Service Worker (stale-while-revalidate caching)
-- `.nojekyll` – Sikrer ren statisk hosting på GitHub Pages
-- `css/styles.css` – Alle UI-, fuldskærms- og `@media print`-rapportstyles
-- `js/utils.js` – Hjælpefunktioner og global fejlfangst
-- `js/audio.js` – Web Audio API lyd-cues (nedtælling og trinskift)
-- `js/storage.js` – `IndexedDB` testarkiv, 4-sekunders crash-kladder og `localStorage` indstillinger
-- `js/metrics.js` – Beregning af Kuipers $W_{\text{max}}$ (MAP), 30s Wingate, 6s Peak Power og 5-min All-Out
-- `js/charts.js` – Live Canvas-graf, måltolerance-indikator og grafisk trappeprofil
-- `js/export.js` – Eksport til `.csv`, Garmin `.tcx`, A4 PDF/Print-rapport og fuld `.json` database-backup
-- `js/protocol.js` – Binær SRM seriel protokol (`9-byte TX / 10-byte RX`), blød ERG-bremseregulering, ~15 Hz Sprint Turbo-polling, passivt Zero-Offset QC-tjek og Simulator
-- `js/app.js` – Hovedlogik, testprotokoller, tastaturgenveje og PWA-installation
-- `icons/` – App-ikoner i SVG og PNG (`64x64`, `192x192`, `512x512`, `maskable`)
+## Højdepunkter i v9.13
+- **Event-drevet Web Serial & Smart Brake Sync (`js/protocol.js`)**: Pakke-modtagelse uden timer-jitter og de-duplikering af bremsekommandoer (`0x23-0x25` sendes ved ændring + 900 ms watchdog-opfriskning), hvilket typisk løfter målehastigheden i ERG/Manuel til ~9-11 Hz og opretholder ~15-20 Hz i Turbo-mode (Sprint/Wingate/Fri).
+- **O(1) Inkrementel Crash-Autosave (`js/storage.js`)**: Gemmer kun nye målinger i IndexedDB-chunks hvert 4. sekund (~8-15 KB pr. flush uanset testlængde).
+- **Tidsvægtet Fysik & O(N) Glidende Vinduer (`js/metrics.js`)**: Trapez-integreret tidsvægtet gennemsnitseffekt, eksakte 1s/5s/6s rullende vinduer, Kuipers Wmax (MAP), Wingate Fatigue Index og trin-/blokoversigt inkl. stabil slutfase.
+- **HiDPI / Retina Grafer & Tema-Cache (`js/charts.js`)**: Skalerer automatisk med `devicePixelRatio` i både almindelig visning og fuldskærms Rytter-skærm (`F`), med cachede CSS-temafarver og `requestAnimationFrame`-synkronisering.
+- **Import & Protokoller (`js/workout.js`)**: Understøtter `.zwo`, `.erg`, `.mrc` og Intervals.icu tekstformat samt indbyggede kalibreringsskabeloner.
 
-## Sådan lægger du den på GitHub Pages
-1. Opret et nyt repository på GitHub og upload alle filer og mapper fra denne ZIP-fil til roden af repositoriet.
-2. Gå til **Settings → Pages** på GitHub, vælg **Deploy from a branch** (`main` / `/ (root)`) og klik **Save**.
-3. Åbn din nye `https://<brugernavn>.github.io/<repo-navn>/`-adresse i **Google Chrome** eller **Microsoft Edge** på laboratorie-PC'en, og klik på **⬇ Installer App** i topbaren for at installere den som offline skrivebords-app.
+## Kørsel
+- **GitHub Pages (HTTPS)** eller **lokalt** (`npx serve .` / `python3 -m http.server 8080`) i Chrome eller Edge.

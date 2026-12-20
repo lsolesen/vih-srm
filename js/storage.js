@@ -9,6 +9,8 @@
   var SETTINGS_KEY = 'srm_settings_v8';
   var DRAFT_FALLBACK_KEY = 'srm_active_draft_v8';
   var memoryFallbackTests = [];
+  var memoryDraftMeta = null;
+  var memoryDraftSamples = [];
 
   function loadSettings() {
     try {
@@ -21,7 +23,12 @@
       if (saved.cadDiv && el('cadDiv')) el('cadDiv').value = saved.cadDiv;
       if (saved.hrDiv && el('hrDiv')) el('hrDiv').value = saved.hrDiv;
       if (saved.athleteWeight && el('athleteWeight')) el('athleteWeight').value = saved.athleteWeight;
+      if (saved.ftp && el('ftpInput')) el('ftpInput').value = saved.ftp;
       if (saved.rollingWindow && el('rollingWindowSelect')) el('rollingWindowSelect').value = saved.rollingWindow;
+      if (saved.showHr !== undefined && el('showHrToggle')) el('showHrToggle').checked = Boolean(saved.showHr);
+      if (saved.theme) document.documentElement.setAttribute('data-theme', saved.theme);
+      if (saved.skin) document.documentElement.setAttribute('data-skin', saved.skin);
+      if (saved.brandName && el('brandNameInput')) el('brandNameInput').value = saved.brandName;
       if (saved.soundEnabled !== undefined) {
         window.SRM.audio.setEnabled(saved.soundEnabled);
         if (el('soundToggleBtn')) {
@@ -40,7 +47,12 @@
         cadDiv: el('cadDiv').value,
         hrDiv: el('hrDiv') ? el('hrDiv').value : '32',
         athleteWeight: el('athleteWeight').value,
+        ftp: el('ftpInput') ? el('ftpInput').value : '250',
         rollingWindow: el('rollingWindowSelect').value,
+        showHr: el('showHrToggle') ? el('showHrToggle').checked : false,
+        theme: document.documentElement.getAttribute('data-theme') || 'dark',
+        skin: document.documentElement.getAttribute('data-skin') || 'lab',
+        brandName: el('brandNameInput') ? el('brandNameInput').value.trim() : 'SRM Lab',
         soundEnabled: window.SRM.audio.isEnabled()
       }));
     } catch (e) {}
@@ -122,6 +134,43 @@
     }
   }
 
+  function padSeq(num) {
+    var s = String(num);
+    while (s.length < 6) s = '0' + s;
+    return s;
+  }
+
+  async function appendDraftChunk(metaObj, newSamples, chunkSeq) {
+    var metaCopy = Object.assign({}, metaObj, { draftKey: 'meta', isChunked: true, updatedAt: Date.now() });
+    try {
+      var db = await openDB();
+      return await new Promise(function (resolve) {
+        var tx = db.transaction(STORE_DRAFTS, 'readwrite');
+        var store = tx.objectStore(STORE_DRAFTS);
+        store.put(metaCopy);
+        if (newSamples && newSamples.length > 0) {
+          store.put({
+            draftKey: 'chunk_' + padSeq(chunkSeq),
+            seq: chunkSeq,
+            samples: newSamples
+          });
+        }
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { resolve(); };
+      });
+    } catch (e) {
+      memoryDraftMeta = metaCopy;
+      if (newSamples && newSamples.length > 0) {
+        for (var i = 0; i < newSamples.length; i++) memoryDraftSamples.push(newSamples[i]);
+      }
+      if (memoryDraftSamples.length <= 3500) {
+        try {
+          localStorage.setItem(DRAFT_FALLBACK_KEY, JSON.stringify(Object.assign({}, metaCopy, { samples: memoryDraftSamples })));
+        } catch (e2) {}
+      }
+    }
+  }
+
   async function saveActiveDraft(draftObj) {
     try {
       var db = await openDB();
@@ -137,30 +186,94 @@
     }
   }
 
+  function assembleRecoveredDraft(meta, samples) {
+    if (!meta || !samples || samples.length === 0) return null;
+    var summary = window.SRM.metrics && window.SRM.metrics.computeProtocolSummary
+      ? window.SRM.metrics.computeProtocolSummary(samples, {
+          testType: meta.testType,
+          athleteWeight: meta.athleteWeight || 75,
+          stepConfig: meta.stepConfig,
+          finalStage: meta.finalStage,
+          finalSecInStage: meta.finalSecInStage
+        })
+      : null;
+    var durationS = Number(((samples[samples.length - 1].timestamp_ms - (meta.createdAt || samples[0].timestamp_ms)) / 1000).toFixed(1));
+    var warnCnt = Number(meta.qcWarnings) || 0;
+    return {
+      name: meta.name || 'Gendannet test',
+      testType: meta.testType || 'GENERAL',
+      athleteWeight: meta.athleteWeight || 75,
+      createdAt: meta.createdAt || samples[0].timestamp_ms,
+      durationS: Math.max(0, durationS),
+      avgWatts: summary ? Math.round(summary.meanWatts) : 0,
+      peakWatts: summary ? summary.peakWatts : 0,
+      sampleCount: samples.length,
+      markers: meta.markers || [],
+      qcStatus: warnCnt === 0 ? 'OK' : (warnCnt > 15 ? 'FEJL' : 'ADVARSEL'),
+      qcWarnings: warnCnt,
+      qcFlags: meta.qcFlags || [],
+      summary: summary,
+      samples: samples
+    };
+  }
+
   async function getActiveDraft() {
     try {
       var db = await openDB();
-      return await new Promise(function (resolve) {
+      var rows = await new Promise(function (resolve) {
         var tx = db.transaction(STORE_DRAFTS, 'readonly');
-        var req = tx.objectStore(STORE_DRAFTS).get('active');
-        req.onsuccess = function () { resolve(req.result || null); };
-        req.onerror = function () { resolve(null); };
+        var req = tx.objectStore(STORE_DRAFTS).getAll();
+        req.onsuccess = function () { resolve(req.result || []); };
+        req.onerror = function () { resolve([]); };
       });
+
+      if (!rows || rows.length === 0) return null;
+
+      var legacyActive = null;
+      var meta = null;
+      var chunks = [];
+
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!r || !r.draftKey) continue;
+        if (r.draftKey === 'active') legacyActive = r;
+        else if (r.draftKey === 'meta') meta = r;
+        else if (String(r.draftKey).indexOf('chunk_') === 0) chunks.push(r);
+      }
+
+      if (meta && chunks.length > 0) {
+        chunks.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+        var allSamples = [];
+        for (var c = 0; c < chunks.length; c++) {
+          var cs = chunks[c].samples || [];
+          for (var s = 0; s < cs.length; s++) allSamples.push(cs[s]);
+        }
+        return assembleRecoveredDraft(meta, allSamples);
+      }
+
+      return legacyActive || null;
     } catch (e) {
       try {
         var raw = localStorage.getItem(DRAFT_FALLBACK_KEY);
-        return raw ? JSON.parse(raw) : null;
+        if (!raw) return null;
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.isChunked && parsed.samples) {
+          return assembleRecoveredDraft(parsed, parsed.samples);
+        }
+        return parsed;
       } catch (e2) { return null; }
     }
   }
 
   async function clearActiveDraft() {
+    memoryDraftMeta = null;
+    memoryDraftSamples = [];
     try { localStorage.removeItem(DRAFT_FALLBACK_KEY); } catch (e) {}
     try {
       var db = await openDB();
       return await new Promise(function (resolve) {
         var tx = db.transaction(STORE_DRAFTS, 'readwrite');
-        tx.objectStore(STORE_DRAFTS).delete('active');
+        tx.objectStore(STORE_DRAFTS).clear();
         tx.oncomplete = function () { resolve(); };
         tx.onerror = function () { resolve(); };
       });
@@ -173,6 +286,7 @@
     saveTestRecord: saveTestRecord,
     getAllTestRecords: getAllTestRecords,
     deleteTestRecord: deleteTestRecord,
+    appendDraftChunk: appendDraftChunk,
     saveActiveDraft: saveActiveDraft,
     getActiveDraft: getActiveDraft,
     clearActiveDraft: clearActiveDraft

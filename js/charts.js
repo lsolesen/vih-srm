@@ -4,6 +4,60 @@
   var maxInList = window.SRM.utils.maxInList;
   var formatTime = window.SRM.utils.formatTime;
 
+  var paletteCache = null;
+  var rafLivePending = false;
+  var latestLiveArgs = null;
+
+  function invalidateThemeCache() {
+    paletteCache = null;
+  }
+
+  function getPalette() {
+    if (paletteCache) return paletteCache;
+    var cs = null;
+    try { cs = getComputedStyle(document.documentElement); } catch (e) {}
+    function pick(name, fb) {
+      if (!cs) return fb;
+      var v = cs.getPropertyValue(name).trim();
+      return v || fb;
+    }
+    paletteCache = {
+      gridLine: pick('--grid-line', '#1e293b'),
+      mutedStrong: pick('--muted-strong', '#64748b'),
+      muted: pick('--muted', '#94a3b8'),
+      targetLine: pick('--target-line', 'rgba(248, 250, 252, 0.75)'),
+      text: pick('--text', '#f8fafc'),
+      border: pick('--border', '#475569'),
+      watt: pick('--watt', '#38bdf8'),
+      cad: pick('--cad', '#4ade80'),
+      hr: pick('--hr', '#fb7185'),
+      warn: pick('--warn', '#f59e0b'),
+      bad: pick('--bad', '#ef4444')
+    };
+    return paletteCache;
+  }
+
+  function prepareCanvas(targetCanvas, fallbackW, fallbackH) {
+    var c = targetCanvas.getContext('2d');
+    var cssW = targetCanvas.clientWidth;
+    var cssH = targetCanvas.clientHeight;
+    if (cssW > 40 && cssH > 30) {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      var physW = Math.round(cssW * dpr);
+      var physH = Math.round(cssH * dpr);
+      if (targetCanvas.width !== physW || targetCanvas.height !== physH) {
+        targetCanvas.width = physW;
+        targetCanvas.height = physH;
+      }
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx: c, w: cssW, h: cssH };
+    }
+    var fw = targetCanvas.width || fallbackW || 1140;
+    var fh = targetCanvas.height || fallbackH || 290;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    return { ctx: c, w: fw, h: fh };
+  }
+
   function updateTargetAccuracyUI(state) {
     var box = el('targetAccuracyBox');
     if (state.mode !== 'ERG') {
@@ -11,6 +65,7 @@
       return;
     }
     box.style.display = 'flex';
+    var pal = getPalette();
 
     var diff = state.wattsDisplay - state.targetWatts;
     var sign = diff > 0 ? '+' : '';
@@ -24,24 +79,25 @@
     var absDiff = Math.abs(diff);
     var tol = Math.max(8, state.targetWatts * 0.05);
     if (!state.connected || state.cadence < 15) {
-      needle.style.background = '#64748b';
-      el('targetDiffText').style.color = '#94a3b8';
+      needle.style.background = pal.mutedStrong;
+      el('targetDiffText').style.color = pal.muted;
     } else if (absDiff <= tol) {
-      needle.style.background = '#4ade80';
-      el('targetDiffText').style.color = '#4ade80';
+      needle.style.background = pal.cad;
+      el('targetDiffText').style.color = pal.cad;
     } else if (absDiff <= tol * 2.2) {
-      needle.style.background = '#f59e0b';
-      el('targetDiffText').style.color = '#f59e0b';
+      needle.style.background = pal.warn;
+      el('targetDiffText').style.color = pal.warn;
     } else {
-      needle.style.background = '#ef4444';
-      el('targetDiffText').style.color = '#ef4444';
+      needle.style.background = pal.bad;
+      el('targetDiffText').style.color = pal.bad;
     }
   }
 
   function drawLiveChart(targetCanvas, series, showTargetBand, state) {
     if (!targetCanvas) return;
-    var c = targetCanvas.getContext('2d');
-    var w = targetCanvas.width, h = targetCanvas.height;
+    var surf = prepareCanvas(targetCanvas, 1140, 290);
+    var c = surf.ctx, w = surf.w, h = surf.h;
+    var pal = getPalette();
     c.clearRect(0, 0, w, h);
 
     var maxSeriesW = maxInList(series || [], function (d) { return Math.max(d.w || 0, d.t || 0); });
@@ -50,8 +106,8 @@
 
     function yForW(val) { return h - (val / maxW) * (h - 24) - 12; }
 
-    c.strokeStyle = '#1e293b';
-    c.fillStyle = '#64748b';
+    c.strokeStyle = pal.gridLine;
+    c.fillStyle = pal.mutedStrong;
     c.font = '12px system-ui, sans-serif';
     c.lineWidth = 1;
     for (var i = 1; i <= 4; i++) {
@@ -71,17 +127,31 @@
       c.fillRect(0, yTop, w, Math.max(2, yBot - yTop));
 
       c.save();
-      c.strokeStyle = 'rgba(248, 250, 252, 0.75)';
+      c.strokeStyle = pal.targetLine;
       if (c.setLineDash) c.setLineDash([7, 6]);
       c.lineWidth = 1.5;
       c.beginPath(); c.moveTo(0, yMid); c.lineTo(w, yMid); c.stroke();
       c.restore();
 
-      c.fillStyle = '#e2e8f0';
+      c.fillStyle = pal.text;
       c.fillText('Mål ' + state.targetWatts + ' W', w - 98, Math.max(14, yMid - 6));
     }
 
-    if (!series || series.length < 2) return;
+    if (!series || series.length === 0) return;
+    if (series.length === 1) {
+      if (series[0].marker) {
+        var m0 = typeof series[0].marker === 'string' ? String(series[0].marker).split('@')[0] : 'M1';
+        c.strokeStyle = 'rgba(244, 63, 94, 0.9)';
+        c.lineWidth = 1.8;
+        c.beginPath(); c.moveTo(w - 24, 18); c.lineTo(w - 24, h); c.stroke();
+        c.fillStyle = '#e11d48';
+        c.fillRect(w - 42, 2, 36, 16);
+        c.fillStyle = '#ffffff';
+        c.font = 'bold 11px system-ui, sans-serif';
+        c.fillText(m0, w - 34, 14);
+      }
+      return;
+    }
 
     var hasTargetHistory = false;
     for (var k = 0; k < series.length; k++) {
@@ -102,9 +172,9 @@
       c.restore();
     }
 
-    // Watt-kurve
-    c.strokeStyle = '#38bdf8';
-    c.lineWidth = 2.6;
+    c.strokeStyle = pal.watt;
+    c.lineWidth = 2.5;
+    c.lineJoin = 'round';
     c.beginPath();
     for (var m = 0; m < series.length; m++) {
       var xw = (m / (series.length - 1)) * w;
@@ -113,8 +183,7 @@
     }
     c.stroke();
 
-    // Kadence-kurve
-    c.strokeStyle = '#4ade80';
+    c.strokeStyle = pal.cad;
     c.lineWidth = 1.8;
     c.beginPath();
     for (var n = 0; n < series.length; n++) {
@@ -124,13 +193,12 @@
     }
     c.stroke();
 
-    // Puls-kurve (Rød #fb7185, skala 40-220 BPM)
     var lastValidHr = 0;
     for (var hi = 0; hi < series.length; hi++) {
       if ((Number(series[hi].hr) || 0) >= 35) lastValidHr = Number(series[hi].hr);
     }
-    if (lastValidHr >= 35) {
-      c.strokeStyle = '#fb7185';
+    if (lastValidHr >= 35 && (!showTargetBand || !state || state.showHr)) {
+      c.strokeStyle = pal.hr;
       c.lineWidth = 2.1;
       c.beginPath();
       var startedHr = false;
@@ -146,27 +214,57 @@
         else { c.lineTo(xh, yh); }
       }
       c.stroke();
-      c.fillStyle = '#fb7185';
+      c.fillStyle = pal.hr;
       c.fillText('♥ ' + Math.round(lastValidHr) + ' BPM', w - 92, Math.max(28, Math.min(h - 10, lastYh - 6)));
     }
 
-    // Markør-streger
+    var markerIdx = 0;
     for (var mk = 0; mk < series.length; mk++) {
       if (series[mk].marker) {
-        var xm = (mk / (series.length - 1)) * w;
-        c.strokeStyle = 'rgba(244, 63, 94, 0.85)';
-        c.lineWidth = 1.5;
-        c.beginPath(); c.moveTo(xm, 0); c.lineTo(xm, h); c.stroke();
+        markerIdx++;
+        var xm = series.length > 1 ? (mk / (series.length - 1)) * w : (w - 20);
+        c.save();
+        c.strokeStyle = 'rgba(244, 63, 94, 0.9)';
+        if (c.setLineDash) c.setLineDash([4, 3]);
+        c.lineWidth = 1.8;
+        c.beginPath(); c.moveTo(xm, 18); c.lineTo(xm, h); c.stroke();
+        c.restore();
+
+        var mText = typeof series[mk].marker === 'string'
+          ? String(series[mk].marker).split('@')[0]
+          : ('M' + markerIdx);
+        c.font = 'bold 11px system-ui, sans-serif';
+        var tw = c.measureText(mText).width;
+        var bw = tw + 10;
+        var bx = Math.max(2, Math.min(w - bw - 2, xm - bw / 2));
+        c.fillStyle = '#e11d48';
+        c.fillRect(bx, 2, bw, 16);
+        c.fillStyle = '#ffffff';
+        c.fillText(mText, bx + 5, 14);
       }
     }
   }
 
+  function scheduleLiveChartDraw(targetCanvas, series, showTargetBand, state) {
+    latestLiveArgs = [targetCanvas, series, showTargetBand, state];
+    if (rafLivePending) return;
+    rafLivePending = true;
+    var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+    raf(function () {
+      rafLivePending = false;
+      if (latestLiveArgs) {
+        drawLiveChart(latestLiveArgs[0], latestLiveArgs[1], latestLiveArgs[2], latestLiveArgs[3]);
+      }
+    });
+  }
+
   function drawStepStaircase(stepCanvas, state) {
     var wrap = el('stepVisualWrap');
-    var show = (state.mode === 'ERG') && (state.stepActive || state.stepPreview);
+    var show = (state.mode === 'ERG') && (state.stepActive || (state.activeTab === 'STEP' && state.stepPreview));
     wrap.style.display = show ? 'block' : 'none';
     if (!show || !stepCanvas) return;
 
+    var pal = getPalette();
     var startW = Number(el('stepStart').value) || 100;
     var incW = Number(el('stepInc').value) || 30;
     var durS = Math.max(5, Number(el('stepDur').value) || 180);
@@ -176,8 +274,8 @@
     for (var i = 0; i < count; i++) steps.push(startW + i * incW);
     var maxStepW = maxInList(steps) * 1.15;
 
-    var c = stepCanvas.getContext('2d');
-    var w = stepCanvas.width, h = stepCanvas.height;
+    var surf = prepareCanvas(stepCanvas, 1140, 112);
+    var c = surf.ctx, w = surf.w, h = surf.h;
     c.clearRect(0, 0, w, h);
 
     var padX = 10, padBottom = 18, padTop = 18;
@@ -197,28 +295,28 @@
       var isCurrent = state.stepActive && stageNum === state.stepStage;
 
       c.fillStyle = isDone
-        ? 'rgba(56, 189, 248, 0.32)'
+        ? 'rgba(56, 189, 248, 0.30)'
         : isCurrent
-          ? 'rgba(56, 189, 248, 0.20)'
-          : 'rgba(51, 65, 85, 0.45)';
+          ? 'rgba(56, 189, 248, 0.18)'
+          : 'rgba(100, 116, 139, 0.22)';
       c.fillRect(x, y, bw, barH);
 
       if (isCurrent) {
         var prog = Math.min(1, state.stepSecElapsedInStage / durS);
-        c.fillStyle = 'rgba(74, 222, 128, 0.45)';
+        c.fillStyle = 'rgba(34, 197, 94, 0.42)';
         c.fillRect(x, y, bw * prog, barH);
       }
 
-      c.strokeStyle = isCurrent ? '#4ade80' : (isDone ? '#38bdf8' : '#475569');
+      c.strokeStyle = isCurrent ? pal.cad : (isDone ? pal.watt : pal.border);
       c.lineWidth = isCurrent ? 2 : 1;
       c.strokeRect(x, y, bw, barH);
 
-      c.fillStyle = isCurrent ? '#f8fafc' : '#94a3b8';
+      c.fillStyle = isCurrent ? pal.text : pal.muted;
       c.font = isCurrent ? 'bold 12px system-ui, sans-serif' : '11px system-ui, sans-serif';
       c.textAlign = 'center';
       c.fillText(wVal + 'W', x + bw / 2, Math.max(12, y - 4));
 
-      c.fillStyle = '#64748b';
+      c.fillStyle = pal.mutedStrong;
       c.font = '10px system-ui, sans-serif';
       c.fillText('T' + stageNum, x + bw / 2, h - 4);
     }
@@ -232,9 +330,94 @@
     }
   }
 
+  function drawWorkoutProfile(stepCanvas, state) {
+    var wrap = el('stepVisualWrap');
+    var wk = state.loadedWorkout;
+    var show = Boolean(wk && wk.blocks && wk.blocks.length > 0 && (state.workoutActive || state.activeTab === 'IMPORT'));
+    if (!show) return false;
+    wrap.style.display = 'block';
+    if (!stepCanvas) return true;
+
+    var pal = getPalette();
+    var blocks = wk.blocks;
+    var totalSec = window.SRM.workout.totalDurationSec(wk) || 1;
+    var maxVal = 150;
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      var v = b.mode === 'MANUAL' ? Math.round((b.brake || 1500) / 10) : Math.max(b.startW || 0, b.endW || 0);
+      if (v > maxVal) maxVal = v;
+    }
+    maxVal = maxVal * 1.15;
+
+    var surf = prepareCanvas(stepCanvas, 1140, 112);
+    var c = surf.ctx, w = surf.w, h = surf.h;
+    c.clearRect(0, 0, w, h);
+
+    var padX = 10, padBottom = 18, padTop = 18;
+    var usableW = w - padX * 2;
+    var usableH = h - padTop - padBottom;
+    var curX = padX;
+
+    for (var idx = 0; idx < blocks.length; idx++) {
+      var blk = blocks[idx];
+      var bw = Math.max(6, (blk.durationSec / totalSec) * usableW);
+      var v1 = blk.mode === 'MANUAL' ? Math.round((blk.brake || 1500) / 10) : (blk.startW || 0);
+      var v2 = blk.mode === 'MANUAL' ? v1 : (blk.endW || v1);
+      var h1 = Math.max(10, (v1 / maxVal) * usableH);
+      var h2 = Math.max(10, (v2 / maxVal) * usableH);
+      var yBase = h - padBottom;
+      var y1 = yBase - h1;
+      var y2 = yBase - h2;
+
+      var isDone = state.workoutActive && idx < state.workoutBlockIdx;
+      var isCurrent = state.workoutActive && idx === state.workoutBlockIdx;
+
+      c.beginPath();
+      c.moveTo(curX + 1, yBase);
+      c.lineTo(curX + 1, y1);
+      c.lineTo(curX + bw - 1, y2);
+      c.lineTo(curX + bw - 1, yBase);
+      c.closePath();
+
+      c.fillStyle = isDone
+        ? 'rgba(56, 189, 248, 0.30)'
+        : isCurrent
+          ? 'rgba(34, 197, 94, 0.30)'
+          : (blk.mode === 'MANUAL' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(100, 116, 139, 0.24)');
+      c.fill();
+
+      c.strokeStyle = isCurrent ? pal.cad : (isDone ? pal.watt : pal.border);
+      c.lineWidth = isCurrent ? 2 : 1;
+      c.stroke();
+
+      if (bw >= 34) {
+        c.fillStyle = isCurrent ? pal.text : pal.muted;
+        c.font = isCurrent ? 'bold 11px system-ui, sans-serif' : '10px system-ui, sans-serif';
+        c.textAlign = 'center';
+        var topTxt = blk.mode === 'MANUAL' ? ('B' + blk.brake) : (blk.mode === 'FREE' ? 'FRI' : (blk.startW + 'W'));
+        c.fillText(topTxt, curX + bw / 2, Math.max(12, Math.min(y1, y2) - 4));
+        if (blk.cadence) {
+          c.fillStyle = pal.cad;
+          c.fillText(blk.cadence + 'r', curX + bw / 2, h - 4);
+        }
+      }
+
+      curX += bw;
+    }
+    c.textAlign = 'left';
+
+    if (!state.workoutActive) {
+      el('stepBannerInfo').textContent = wk.name + ' (' + wk.format + ' • ' + blocks.length + ' blokke • Total ' + formatTime(totalSec) + ')';
+    }
+    return true;
+  }
+
   window.SRM.charts = {
+    invalidateThemeCache: invalidateThemeCache,
     updateTargetAccuracyUI: updateTargetAccuracyUI,
     drawLiveChart: drawLiveChart,
-    drawStepStaircase: drawStepStaircase
+    scheduleLiveChartDraw: scheduleLiveChartDraw,
+    drawStepStaircase: drawStepStaircase,
+    drawWorkoutProfile: drawWorkoutProfile
   };
 })();

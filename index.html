@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="da">
+<html lang="da" data-theme="dark" data-skin="lab">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.4.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.13.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -22,7 +22,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1>SRM Lab <span style="font-size:0.75rem; color:#38bdf8; font-weight:600;">v9.4</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.13</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -51,6 +51,7 @@
         <div class="topbar-divider"></div>
 
         <div class="tool-group">
+          <button id="themeToggleBtn" type="button" class="icon-btn" title="Skift Dark / Light Mode" aria-label="Skift farvetema">&#9790;</button>
           <button id="riderModeBtn" type="button" class="icon-btn" title="Rytter-skærm / Fuldskærm (Genvej: F)" aria-label="Rytter-skærm">&#9974;</button>
           <button id="soundToggleBtn" type="button" class="icon-btn" title="Lyd-bip til/fra" aria-label="Lyd til/fra">&#128266;</button>
           <button id="settingsBtn" type="button" class="icon-btn settings-btn-wrap" title="Indstillinger, App-installation &amp; Backup" aria-label="Indstillinger">
@@ -88,6 +89,16 @@
 
     <!-- VISNING 1: LIVE TEST -->
     <main id="viewLive" class="live-section">
+      <!-- RYTTER-SKÆRM TOPBAR (VISES KUN I FULDSKÆRM / RYTTER-MODE) -->
+      <div id="riderTopbar" class="rider-topbar">
+        <div class="row">
+          <span id="riderRecBadge" class="rider-rec-badge idle">&#9679; IKKE OPTAGER</span>
+          <button id="riderRecToggleBtn" type="button" class="btn-danger">&#9679; Start Optagelse</button>
+          <button id="riderMarkerBtn" type="button" disabled title="Sæt tidsmarkør (M)">+ Markør</button>
+        </div>
+        <button id="exitRiderBtn" type="button" class="icon-btn rider-exit-icon" title="Afslut Rytter-skærm (Esc / F)" aria-label="Afslut Rytter-skærm">&#9974;</button>
+      </div>
+
       <section class="athlete-bar">
         <div class="row">
           <div class="field" style="flex-direction:row; align-items:center; gap:0.4rem;">
@@ -102,6 +113,10 @@
               <option value="1">Rå live watt (1:1)</option>
             </select>
           </div>
+          <label class="check-label" style="margin-left:0.5rem;" title="Vis eller skjul Pulskort og rød pulskurve">
+            <input id="showHrToggle" type="checkbox" />
+            Vis Puls
+          </label>
         </div>
         <div class="hint" style="margin:0;">
           Genveje: <strong>Mellemrum</strong>=Start/Stop opt. &bull; <strong>Pil Op/Ned</strong>=&plusmn;10 W &bull; <strong>N</strong>=Næste trin &bull; <strong>M</strong>=Markør &bull; <strong>F</strong>=Rytter-skærm
@@ -130,16 +145,20 @@
           <div class="sub" id="mCadSub">&nbsp;</div>
         </div>
         <div class="metric">
-          <button id="resetPeakBtn" type="button" class="mini-reset-btn" title="Nulstil Peak Watt">&#8634; Nulstil</button>
-          <div class="label">Peak Watt (Rå)</div>
+          <div class="metric-head">
+            <span class="label">Peak Watt</span>
+            <button id="resetPeakBtn" type="button" class="metric-icon-btn" title="Nulstil Peak Watt" aria-label="Nulstil Peak Watt">&#8634;</button>
+          </div>
           <div id="mPeak" class="value c-peak">0</div>
           <div class="sub" id="mPeak5sSub">Best 5s: 0 W</div>
         </div>
-        <div class="metric" id="hrMetricCard">
-          <button id="bleHrBtn" type="button" class="mini-reset-btn mini-hr-btn" title="Par eller afbryd Bluetooth-pulsbælte (Garmin/Polar/Wahoo)">&#9829; BLE</button>
-          <div class="label">Puls (BPM)</div>
+        <div class="metric" id="hrMetricCard" style="display: none;">
+          <div class="metric-head">
+            <span class="label">Puls (BPM)</span>
+            <button id="bleHrBtn" type="button" class="metric-icon-btn mini-hr-btn" title="Par eller afbryd Bluetooth-pulsbælte (Garmin/Polar/Wahoo)">&#9829; BLE</button>
+          </div>
           <div id="mHr" class="value c-hr">--</div>
-          <div class="sub" id="mHrSub">5 kHz / Klik &#9829; BLE</div>
+          <div class="sub" id="mHrSub">Klik &#9829; BLE</div>
         </div>
         <div class="metric">
           <div class="label">Bremse</div>
@@ -157,10 +176,9 @@
         <div class="chart-header">
           <div class="row">
             <h2 style="margin:0;">Live Graf (Blå = Watt, Stiplet = Mål, Grøn = Kadence, Rød = Puls)</h2>
-            <button id="exitRiderBtn" type="button" class="btn-primary">Afslut Rytter-skærm</button>
           </div>
           <div id="targetAccuracyBox" class="target-gauge-wrap">
-            <span style="color:#94a3b8;">Rammer mål:</span>
+            <span style="color:var(--muted);">Rammer mål:</span>
             <div class="target-gauge" title="Afvigelse fra Mål-Watt (-40 W til +40 W)">
               <div class="sweetspot"></div>
               <div class="center-tick"></div>
@@ -174,32 +192,35 @@
 
         <div id="stepVisualWrap" style="display: none;">
           <div class="row" style="justify-content: space-between; margin-top: 0.6rem;">
-            <span style="font-size:0.78rem; color:#94a3b8; text-transform:uppercase; font-weight:600;">Trappeprofil</span>
-            <span id="stepBannerInfo" style="font-size:0.84rem; color:#f8fafc; font-weight:600;"></span>
+            <span style="font-size:0.78rem; color:var(--muted); text-transform:uppercase; font-weight:600;">Trappeprofil</span>
+            <span id="stepBannerInfo" style="font-size:0.84rem; color:var(--text); font-weight:600;"></span>
           </div>
           <canvas id="stepCanvas" width="1140" height="112"></canvas>
         </div>
 
         <div id="liveResultBanner" class="result-banner" style="display: none;">
           <div class="row" style="justify-content: space-between;">
-            <strong id="liveResultTitle" style="color:#38bdf8; font-size:0.95rem;">Testresultat</strong>
+            <strong id="liveResultTitle" style="color:var(--watt); font-size:0.95rem;">Testresultat</strong>
             <button id="closeLiveResultBtn" type="button" style="padding:0.2rem 0.5rem; font-size:0.78rem;">Skjul</button>
           </div>
           <div id="liveResultGrid" class="result-grid"></div>
+          <div id="liveResultStages"></div>
         </div>
       </section>
 
-      <div class="grid-2 controls-grid">
+      <div class="controls-grid">
         <section class="card">
           <h2>Styring &amp; Testprotokoller</h2>
           <div class="tabs">
-            <button id="tabErg" type="button" class="tab-btn active">ERG &amp; Trappe</button>
-            <button id="tabPerf" type="button" class="tab-btn">Sprint &amp; All-Out Tests</button>
-            <button id="tabManual" type="button" class="tab-btn">Manuel Bremse</button>
-            <button id="tabFree" type="button" class="tab-btn">Fri Kørsel</button>
+            <button id="tabErg" type="button" class="tab-btn active">ERG</button>
+            <button id="tabStep" type="button" class="tab-btn">Trappe</button>
+            <button id="tabImport" type="button" class="tab-btn">Import</button>
+            <button id="tabPerf" type="button" class="tab-btn">Sprint / All-Out</button>
+            <button id="tabManual" type="button" class="tab-btn">Manuel bremse</button>
+            <button id="tabFree" type="button" class="tab-btn">Fri</button>
           </div>
 
-          <!-- FANE 1: ERG & TRAPPETEST -->
+          <!-- FANE 1: ERG (FAST WATT) -->
           <div id="panelErg" class="tab-panel">
             <div class="row" style="margin-bottom: 0.7rem;">
               <div class="field">
@@ -212,13 +233,17 @@
               <button id="warmupBtn" type="button" style="margin-top:1.05rem;" title="Sætter 75 W opvarmning">Opvarm (75 W)</button>
               <button id="cooldownBtn" type="button" style="margin-top:1.05rem;" title="Sætter 50 W nedkøling">Nedkøl (50 W)</button>
             </div>
+            <div class="hint" style="margin-top:0.2rem;">
+              Holder fast effekt i ERG-mode med 2D Feedforward + Steady-Lock. Brug <strong>Pil Op/Ned</strong> for &plusmn;10 W.
+            </div>
+          </div>
 
-            <hr style="border-color: #334155; margin: 0.75rem 0;">
-
-            <div class="row" style="justify-content: space-between; margin-bottom: 0.45rem;">
-              <span style="font-size:0.8rem; font-weight:700; color:#94a3b8; text-transform:uppercase;">Trappetest</span>
+          <!-- FANE 2: TRAPPETEST -->
+          <div id="panelStep" class="tab-panel" style="display: none;">
+            <div class="row" style="justify-content: space-between; margin-bottom: 0.55rem;">
+              <span style="font-size:0.8rem; font-weight:700; color:var(--muted); text-transform:uppercase;">Trappetest</span>
               <div class="row">
-                <label style="font-size:0.8rem; color:#cbd5e1;">Formål:</label>
+                <label style="font-size:0.8rem; color:var(--text-soft);">Formål:</label>
                 <select id="stepPurpose" style="padding:0.28rem 0.55rem; font-size:0.82rem;">
                   <option value="SUBMAX" selected>Submax (VO2 / Laktat – ingen Wmax)</option>
                   <option value="MAX">Max-test (Udregn Wmax / MAP + auto-stop)</option>
@@ -251,18 +276,54 @@
             </div>
           </div>
 
-          <!-- FANE 2: SPRINT & ALL-OUT TESTS -->
-          <div id="panelPerf" class="tab-panel" style="display: none;">
+          <!-- FANE 2: IMPORT / PROTOKOL (Intervals.icu, .zwo, .erg, .mrc) -->
+          <div id="panelImport" class="tab-panel" style="display: none;">
             <div class="row" style="justify-content: space-between; margin-bottom: 0.6rem;">
-              <span class="badge badge-turbo">Turbo-polling aktiv (~15 Hz på 6s &amp; Wingate)</span>
               <div class="row">
-                <label style="font-size:0.78rem; color:#94a3b8;">Belastning under test:</label>
-                <select id="perfLoadMode" style="padding:0.25rem 0.5rem; font-size:0.82rem;">
-                  <option value="FREE" selected>Fri bremse (Rohloff-gear styrer modstand)</option>
-                  <option value="TORQUE">Fast magnetbremse (Isokinetisk/Wingate-bremse)</option>
-                </select>
-                <input id="perfBrakeVal" class="num" type="number" min="0" max="4095" step="50" value="2600" style="width:76px; display:none;" title="Fast bremseværdi (0-4095)" />
+                <button id="importWorkoutFileBtn" type="button" class="btn-primary">Upload .zwo / .erg / .mrc / .txt</button>
+                <input id="importWorkoutFile" type="file" accept=".zwo,.erg,.mrc,.txt,.xml" style="display:none;" />
               </div>
+              <div class="field" style="flex-direction:row; align-items:center; gap:0.35rem;">
+                <label for="ftpInput">FTP (W):</label>
+                <input id="ftpInput" class="num" type="number" min="80" max="600" step="5" value="250" style="width:72px;" title="Bruges til %FTP i .zwo, .mrc og Intervals.icu-tekst" />
+              </div>
+            </div>
+
+            <div class="row" style="margin-bottom: 0.55rem;">
+              <span style="font-size:0.78rem; color:var(--muted);">Kalibreringsskabeloner:</span>
+              <button id="loadCalManualBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;">Manuel Bremse (90s)</button>
+              <button id="loadCalErgBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;">ERG Reference (60s)</button>
+            </div>
+
+            <textarea id="workoutTextInput" rows="4" style="width:100%; background:var(--card-dark); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.5rem; font-family:monospace; font-size:0.8rem; resize:vertical;" placeholder="Indsæt Intervals.icu tekst her (f.eks. - 3m 150W 85rpm eller - 15s brake=1200 70rpm) og klik Indlæs tekst..."></textarea>
+
+            <div class="row" style="margin-top: 0.55rem; justify-content: space-between;">
+              <div class="row">
+                <button id="parseWorkoutTextBtn" type="button">Indlæs tekst</button>
+                <button id="workoutToggleBtn" type="button" class="btn-success" disabled>Start Protokol</button>
+                <button id="workoutNextBtn" type="button" disabled>Næste blok &raquo;</button>
+              </div>
+              <label class="check-label">
+                <input id="autoRecWorkout" type="checkbox" checked />
+                Auto-optag
+              </label>
+            </div>
+
+            <div id="workoutLoadedInfo" class="hint" style="margin-top:0.45rem;">Ingen protokol indlæst endnu. Upload fra Intervals.icu (.zwo/.erg/.mrc) eller vælg en kalibreringsskabelon.</div>
+          </div>
+
+          <!-- FANE 3: SPRINT & ALL-OUT TESTS -->
+          <div id="panelPerf" class="tab-panel" style="display: none;">
+            <div class="row" style="justify-content: space-between; margin-bottom: 0.6rem; flex-wrap: nowrap; gap: 0.5rem;">
+              <div class="row" style="flex-wrap: nowrap;">
+                <label style="font-size:0.78rem; color:var(--muted); white-space:nowrap;">Belastning:</label>
+                <select id="perfLoadMode" style="padding:0.25rem 0.5rem; font-size:0.82rem;">
+                  <option value="FREE" selected>Fri bremse (Rohloff-gear)</option>
+                  <option value="TORQUE">Fast magnetbremse (Wingate)</option>
+                </select>
+                <input id="perfBrakeVal" class="num" type="number" min="0" max="4095" step="50" value="2600" style="width:72px; display:none;" title="Fast bremseværdi (0-4095)" />
+              </div>
+              <span class="badge badge-turbo" style="white-space:nowrap;" title="Højfrekvent polling (~15 Hz) er automatisk aktiv på 6s Peak og 30s Wingate">&#9889; ~15 Hz Turbo</span>
             </div>
 
             <div class="protocol-cards">
@@ -295,7 +356,7 @@
           <!-- FANE 3: MANUEL BREMSE -->
           <div id="panelManual" class="tab-panel" style="display: none;">
             <div class="field" style="margin-bottom: 0.6rem;">
-              <label>Fast bremse-modstand (0x23): <strong id="manualBrakeVal" style="color:#f8fafc;">1500</strong> / 4095</label>
+              <label>Fast bremse-modstand (0x23): <strong id="manualBrakeVal" style="color:var(--text);">1500</strong> / 4095</label>
               <input id="manualBrakeSlider" type="range" min="0" max="4095" step="25" value="1500" style="width: 100%;" />
             </div>
             <div class="row">
@@ -339,12 +400,19 @@
             <button id="exportLiveTcxBtn" type="button" disabled>Download TCX</button>
           </div>
           <div class="hint">
-            Datapunkter: <strong id="sampleCount" style="color:#f8fafc;">0</strong> &bull;
-            Markører: <strong id="markerCount" style="color:#f8fafc;">0</strong>
+            Datapunkter: <strong id="sampleCount" style="color:var(--text);">0</strong> &bull;
+            Markører: <strong id="markerCount" style="color:var(--text);">0</strong>
             <span id="recStateHint" style="margin-left:0.4rem;">(Ikke aktiv)</span>
           </div>
           <div class="hint">
-            <strong>Auto-kladde aktiv:</strong> Under optagelse sikkerhedskopieres data automatisk hvert 4. sekund i browseren, så intet går tabt ved udfald.
+            <strong>Auto-kladde aktiv:</strong> Sikkerhedskopieres hvert 4. sekund under optagelse.
+          </div>
+          <div id="recentTestsSection" class="recent-tests-box" style="display: none;">
+            <div class="row" style="justify-content: space-between; margin-bottom: 0.35rem;">
+              <span class="recent-title">Seneste optagelser</span>
+              <button id="seeAllTestsLink" type="button" class="link-btn">Se alle &rarr;</button>
+            </div>
+            <div id="recentTestsList"></div>
           </div>
         </section>
       </div>
@@ -353,11 +421,11 @@
       <section class="qc-card">
         <div id="qcToggleHeader" class="qc-summary">
           <div class="row">
-            <span style="font-weight:600; color:#94a3b8;">Kvalitetskontrol (QC) &amp; Intern SRM-status:</span>
+            <span style="font-weight:600; color:var(--muted);">Kvalitetskontrol (QC) &amp; Intern SRM-status:</span>
             <span id="qcBadge" class="badge badge-ok">OK</span>
-            <span id="qcShortText" style="color:#94a3b8; font-size:0.83rem;">Afventer forbindelse</span>
+            <span id="qcShortText" style="color:var(--muted); font-size:0.83rem;">Afventer forbindelse</span>
           </div>
-          <span id="qcChevron" style="color:#94a3b8; font-size:0.8rem;">&#9660; Detaljer</span>
+          <span id="qcChevron" style="color:var(--muted); font-size:0.8rem;">&#9660; Detaljer</span>
         </div>
         <div id="qcBody" class="qc-body">
           <div class="raw-strip">
@@ -394,10 +462,10 @@
         <div class="empty-state">Ingen gemte testgange endnu.</div>
       </div>
 
-      <div id="selectedTestDetail" style="display: none; margin-top: 1.15rem; border-top: 1px solid #334155; padding-top: 1rem;">
+      <div id="selectedTestDetail" style="display: none; margin-top: 1.15rem; border-top: 1px solid var(--border); padding-top: 1rem;">
         <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem;">
           <div>
-            <h2 id="detailTitle" style="margin:0; color:#f8fafc; font-size:1.02rem;">Testdetaljer</h2>
+            <h2 id="detailTitle" style="margin:0; color:var(--text); font-size:1.02rem;">Testdetaljer</h2>
             <div id="detailMeta" class="hint"></div>
           </div>
           <div class="row">
@@ -408,6 +476,7 @@
           </div>
         </div>
         <div id="detailMetricsGrid" class="result-grid" style="margin-bottom: 0.75rem;"></div>
+        <div id="detailStagesWrap" style="margin-bottom: 0.75rem;"></div>
         <canvas id="detailChart" width="1140" height="230"></canvas>
       </div>
     </section>
@@ -417,73 +486,124 @@
   <div id="settingsModal" class="modal-backdrop">
     <div class="modal">
       <div class="row" style="justify-content: space-between;">
-        <h3>&#9881; Indstillinger, Kalibrering &amp; Backup</h3>
+        <h3>&#9881; Indstillinger</h3>
         <button id="closeSettingsBtn" type="button">&#10005;</button>
       </div>
 
-      <div id="pwaInstallSection" class="pwa-install-box" style="display:none;">
-        <div>
-          <strong>Installer SRM Lab på PC'en</strong>
-          <div class="hint" style="margin-top:0.15rem;">Kør appen i sit eget vindue fra skrivebordet/proceslinjen – virker også offline.</div>
-        </div>
-        <button id="installPwaBtn" type="button" class="btn-success">&#11015; Installer App</button>
+      <div class="tabs modal-tabs">
+        <button id="sTabHardware" type="button" class="tab-btn active">Hardware</button>
+        <button id="sTabAppearance" type="button" class="tab-btn">Udseende</button>
+        <button id="sTabBackup" type="button" class="tab-btn">Backup &amp; App</button>
       </div>
 
-      <div class="row">
-        <div class="field" style="flex:1; min-width:125px;">
-          <label for="baudRate">Baudrate (COM3)</label>
-          <select id="baudRate">
-            <option value="9600">9600 baud</option>
-            <option value="19200" selected>19200 baud (SRM)</option>
-            <option value="38400">38400 baud</option>
-          </select>
-        </div>
-        <div class="field" style="flex:1; min-width:125px;">
-          <label for="labelSlope">Mærkat Slope (Hz/Nm)</label>
-          <input id="labelSlope" type="number" step="0.01" min="5" max="60" value="20.82" />
-        </div>
-        <div class="field" style="flex:1; min-width:110px;">
-          <label for="wattScale">Watt-faktor (0x13)</label>
-          <input id="wattScale" type="number" step="0.005" value="1.000" />
-        </div>
-        <div class="field" style="flex:1; min-width:105px;">
-          <label for="cadDiv">Kadence-div (0x14)</label>
-          <input id="cadDiv" type="number" step="0.5" value="32" />
-        </div>
-        <div class="field" style="flex:1; min-width:105px;">
-          <label for="hrDiv">Puls-div (0x14)</label>
-          <input id="hrDiv" type="number" step="0.5" value="32" />
-        </div>
-      </div>
-      <div class="hint" style="margin-top:0;">
-        <strong>Mærkat Slope (20.82 Hz/Nm)</strong> sammenlignes ved forbindelse mod cyklens kalibreringsregistre og bruges i QC &amp; rapport.
-      </div>
-
-      <hr style="border-color:#334155;">
-
-      <div>
-        <h4 style="margin:0 0 0.4rem; font-size:0.92rem;">Database-Backup (IndexedDB &harr; JSON)</h4>
-        <p class="hint" style="margin-top:0;">
-          Eksportér alle gemte testgange til en sikker backup-fil på PC'en, eller gendan tidligere tests fra en backup.
-        </p>
+      <!-- FANE 1: HARDWARE & KALIBRERING -->
+      <div id="sPanelHardware" class="tab-panel modal-tab-panel">
         <div class="row">
-          <button id="exportBackupBtn" type="button" class="btn-primary">Download Fuld Backup (.json)</button>
-          <button id="importBackupTriggerBtn" type="button">Indlæs Backup (.json)</button>
-          <input id="importBackupFile" type="file" accept=".json,application/json" style="display:none;" />
+          <div class="field" style="flex:1; min-width:125px;">
+            <label for="baudRate">Baudrate (COM3)</label>
+            <select id="baudRate">
+              <option value="9600">9600 baud</option>
+              <option value="19200" selected>19200 baud (SRM)</option>
+              <option value="38400">38400 baud</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1; min-width:125px;">
+            <label for="labelSlope">Mærkat Slope (Hz/Nm)</label>
+            <input id="labelSlope" type="number" step="0.01" min="5" max="60" value="20.82" />
+          </div>
         </div>
-        <div id="backupStatusMsg" class="hint" style="color:#4ade80;"></div>
+        <div class="row" style="margin-top:0.55rem;">
+          <div class="field" style="flex:1; min-width:110px;">
+            <label for="wattScale">Watt-faktor (0x13)</label>
+            <input id="wattScale" type="number" step="0.005" value="1.000" />
+          </div>
+          <div class="field" style="flex:1; min-width:105px;">
+            <label for="cadDiv">Kadence-div (0x14)</label>
+            <input id="cadDiv" type="number" step="0.5" value="32" />
+          </div>
+          <div class="field" style="flex:1; min-width:105px;">
+            <label for="hrDiv">Puls-div (0x14)</label>
+            <input id="hrDiv" type="number" step="0.5" value="32" />
+          </div>
+        </div>
+        <div class="hint" style="margin-top:0.55rem;">
+          <strong>Mærkat Slope (20.82 Hz/Nm)</strong> sammenlignes ved forbindelse mod cyklens kalibreringsregistre og bruges i QC &amp; rapport.
+        </div>
       </div>
 
-      <hr style="border-color:#334155;">
-
-      <div class="row" style="justify-content: space-between;">
-        <div>
-          <span style="font-size:0.84rem; color:#cbd5e1;">App-version: <strong id="appVersionText">v9.4.0</strong></span>
-          <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
+      <!-- FANE 2: UDSEENDE & BRANDING -->
+      <div id="sPanelAppearance" class="tab-panel modal-tab-panel" style="display:none;">
+        <div class="row" style="justify-content: space-between; margin-bottom: 0.55rem;">
+          <strong style="font-size:0.88rem;">Farvetema</strong>
+          <div class="theme-toggle-group">
+            <button id="themeDarkBtn" type="button" class="active">&#9790; Dark</button>
+            <button id="themeLightBtn" type="button">&#9728; Light</button>
+          </div>
         </div>
-        <div class="row">
-          <button id="checkUpdateBtn" type="button">Tjek for opdatering</button>
-          <button id="applyUpdateModalBtn" type="button" class="btn-warn" style="display:none;">&#8635; Genindlæs ny version</button>
+        <div class="skin-grid">
+          <button id="skinLabBtn" type="button" class="skin-card active">
+            <div>
+              <strong style="font-size:0.84rem; display:block;">Lab Slate</strong>
+              <span style="font-size:0.73rem; color:var(--muted);">Klinisk blå &amp; skifer</span>
+            </div>
+            <span class="skin-swatches">
+              <span class="skin-swatch" style="background:#0f172a;"></span>
+              <span class="skin-swatch" style="background:#38bdf8;"></span>
+              <span class="skin-swatch" style="background:#4ade80;"></span>
+            </span>
+          </button>
+          <button id="skinSrmBtn" type="button" class="skin-card">
+            <div>
+              <strong style="font-size:0.84rem; display:block;">SRM Pro</strong>
+              <span style="font-size:0.73rem; color:var(--muted);">Carbon, rød &amp; amber</span>
+            </div>
+            <span class="skin-swatches">
+              <span class="skin-swatch" style="background:#16161b;"></span>
+              <span class="skin-swatch" style="background:#dc2626;"></span>
+              <span class="skin-swatch" style="background:#f59e0b;"></span>
+            </span>
+          </button>
+        </div>
+        <div class="field" style="margin-top: 0.65rem;">
+          <label for="brandNameInput">Lab-navn i topbaren</label>
+          <input id="brandNameInput" type="text" maxlength="28" value="SRM Lab" placeholder="F.eks. SRM Lab eller VIH Testlab" />
+        </div>
+      </div>
+
+      <!-- FANE 3: BACKUP & APP -->
+      <div id="sPanelBackup" class="tab-panel modal-tab-panel" style="display:none;">
+        <div id="pwaInstallSection" class="pwa-install-box" style="display:none; margin-bottom:0.75rem;">
+          <div>
+            <strong>Installer SRM Lab på PC'en</strong>
+            <div class="hint" style="margin-top:0.15rem;">Kør appen i sit eget vindue – virker også offline.</div>
+          </div>
+          <button id="installPwaBtn" type="button" class="btn-success">&#11015; Installer App</button>
+        </div>
+
+        <div>
+          <h4 style="margin:0 0 0.35rem; font-size:0.9rem;">Database-Backup (IndexedDB &harr; JSON)</h4>
+          <p class="hint" style="margin-top:0;">
+            Eksportér alle gemte testgange til en backup-fil på PC'en, eller gendan fra en tidligere backup.
+          </p>
+          <div class="row">
+            <button id="exportBackupBtn" type="button" class="btn-primary">Download Fuld Backup (.json)</button>
+            <button id="importBackupTriggerBtn" type="button">Indlæs Backup (.json)</button>
+            <input id="importBackupFile" type="file" accept=".json,application/json" style="display:none;" />
+          </div>
+          <div id="backupStatusMsg" class="hint" style="color:var(--cad);"></div>
+        </div>
+
+        <hr style="border-color:var(--border); margin:0.8rem 0;">
+
+        <div class="row" style="justify-content: space-between;">
+          <div>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.13.0</strong></span>
+            <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
+          </div>
+          <div class="row">
+            <button id="checkUpdateBtn" type="button">Tjek for opdatering</button>
+            <button id="applyUpdateModalBtn" type="button" class="btn-warn" style="display:none;">&#8635; Opdater nu</button>
+          </div>
         </div>
       </div>
 
@@ -495,14 +615,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.4.0" defer></script>
-  <script src="./js/audio.js?v=9.4.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.4.0" defer></script>
-  <script src="./js/storage.js?v=9.4.0" defer></script>
-  <script src="./js/metrics.js?v=9.4.0" defer></script>
-  <script src="./js/charts.js?v=9.4.0" defer></script>
-  <script src="./js/export.js?v=9.4.0" defer></script>
-  <script src="./js/protocol.js?v=9.4.0" defer></script>
-  <script src="./js/app.js?v=9.4.0" defer></script>
+  <script src="./js/utils.js?v=9.13.0" defer></script>
+  <script src="./js/audio.js?v=9.13.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.13.0" defer></script>
+  <script src="./js/storage.js?v=9.13.0" defer></script>
+  <script src="./js/metrics.js?v=9.13.0" defer></script>
+  <script src="./js/workout.js?v=9.13.0" defer></script>
+  <script src="./js/charts.js?v=9.13.0" defer></script>
+  <script src="./js/export.js?v=9.13.0" defer></script>
+  <script src="./js/protocol.js?v=9.13.0" defer></script>
+  <script src="./js/pwa.js?v=9.13.0" defer></script>
+  <script src="./js/app.js?v=9.13.0" defer></script>
 </body>
 </html>
