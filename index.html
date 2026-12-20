@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.13.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.14.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -22,7 +22,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.13</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.14</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -396,8 +396,9 @@
             <button id="addMarkerBtn" type="button" disabled title="Sætter tidsmarkør i data (Genvej: M)">+ Markør (M)</button>
           </div>
           <div class="row" style="margin-bottom: 0.5rem;">
+            <button id="exportLiveFitBtn" type="button" class="btn-primary" disabled>Download FIT</button>
+            <button id="exportLiveJsonBtn" type="button" disabled>Download JSON</button>
             <button id="exportLiveCsvBtn" type="button" disabled>Download CSV</button>
-            <button id="exportLiveTcxBtn" type="button" disabled>Download TCX</button>
           </div>
           <div class="hint">
             Datapunkter: <strong id="sampleCount" style="color:var(--text);">0</strong> &bull;
@@ -469,8 +470,9 @@
             <div id="detailMeta" class="hint"></div>
           </div>
           <div class="row">
-            <button id="detailExportCsvBtn" type="button" class="btn-primary">CSV</button>
-            <button id="detailExportTcxBtn" type="button" class="btn-purple">TCX</button>
+            <button id="detailExportFitBtn" type="button" class="btn-primary">FIT</button>
+            <button id="detailExportJsonBtn" type="button" class="btn-purple">JSON</button>
+            <button id="detailExportCsvBtn" type="button">CSV</button>
             <button id="detailPrintBtn" type="button">Udskriv / PDF Rapport</button>
             <button id="detailCloseBtn" type="button">Luk</button>
           </div>
@@ -597,7 +599,7 @@
 
         <div class="row" style="justify-content: space-between;">
           <div>
-            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.13.0</strong></span>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.14.0</strong></span>
             <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
           </div>
           <div class="row">
@@ -615,16 +617,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.13.0" defer></script>
-  <script src="./js/audio.js?v=9.13.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.13.0" defer></script>
-  <script src="./js/storage.js?v=9.13.0" defer></script>
-  <script src="./js/metrics.js?v=9.13.0" defer></script>
-  <script src="./js/workout.js?v=9.13.0" defer></script>
-  <script src="./js/charts.js?v=9.13.0" defer></script>
-  <script src="./js/export.js?v=9.13.0" defer></script>
-  <script src="./js/protocol.js?v=9.13.0" defer></script>
-  <script src="./js/pwa.js?v=9.13.0" defer></script>
-  <script src="./js/app.js?v=9.13.0" defer></script>
+  <script src="./js/utils.js?v=9.14.0" defer></script>
+  <script src="./js/audio.js?v=9.14.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.14.0" defer></script>
+  <script src="./js/storage.js?v=9.14.0" defer></script>
+  <script src="./js/metrics.js?v=9.14.0" defer></script>
+  <script src="./js/workout.js?v=9.14.0" defer></script>
+  <script src="./js/charts.js?v=9.14.0" defer></script>
+  <script src="./js/export.js?v=9.14.0" defer></script>
+  <script src="./js/protocol.js?v=9.14.0" defer></script>
+  <script src="./js/pwa.js?v=9.14.0" defer></script>
+  <script src="./js/app.js?v=9.14.0" defer></script>
 </body>
 </html>

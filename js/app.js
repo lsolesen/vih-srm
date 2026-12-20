@@ -382,6 +382,14 @@
       name: state.currentTestName,
       testType: state.currentTestType,
       athleteWeight: meta.athleteWeight,
+      ftpWatts: el('ftpInput') ? (Number(el('ftpInput').value) || 250) : 250,
+      calibration: {
+        labelSlopeHzNm: el('labelSlope') ? (Number(el('labelSlope').value) || 20.82) : 20.82,
+        wattScale: el('wattScale') ? (Number(el('wattScale').value) || 1.0) : 1.0,
+        cadenceDivisor: el('cadDiv') ? (Number(el('cadDiv').value) || 32) : 32,
+        storedZeroOffsetHz: state.storedZo || 0,
+        liveZeroOffsetHz: state.liveZo || 0
+      },
       createdAt: state.recStartTime,
       durationS: durationS,
       avgWatts: Math.round(summary.meanWatts),
@@ -464,8 +472,9 @@
     el('recStartBtn').disabled = true;
     el('recStopBtn').disabled = false;
     el('addMarkerBtn').disabled = false;
+    el('exportLiveFitBtn').disabled = true;
+    el('exportLiveJsonBtn').disabled = true;
     el('exportLiveCsvBtn').disabled = true;
-    el('exportLiveTcxBtn').disabled = true;
     el('recStateHint').textContent = '(● Optager: ' + state.currentTestName + ')';
     el('recStateHint').style.color = '#4ade80';
     refreshTimeCard();
@@ -489,8 +498,9 @@
     await window.SRM.storage.clearActiveDraft();
 
     if (state.samples.length > 0) {
+      el('exportLiveFitBtn').disabled = false;
+      el('exportLiveJsonBtn').disabled = false;
       el('exportLiveCsvBtn').disabled = false;
-      el('exportLiveTcxBtn').disabled = false;
       var record = buildTestRecordFromCurrentState(extraMeta);
       await window.SRM.storage.saveTestRecord(record);
       await updateNavTestCount();
@@ -1053,8 +1063,9 @@
           '<span>' + t.durationS + 's &bull; Gns ' + t.avgWatts + ' W &bull; Peak ' + t.peakWatts + ' W</span>' +
         '</div>' +
         '<div class="recent-item-btns">' +
+          '<button type="button" data-recent-action="fit" data-id="' + t.id + '">FIT</button>' +
+          '<button type="button" data-recent-action="json" data-id="' + t.id + '">JSON</button>' +
           '<button type="button" data-recent-action="csv" data-id="' + t.id + '">CSV</button>' +
-          '<button type="button" data-recent-action="tcx" data-id="' + t.id + '">TCX</button>' +
         '</div>' +
       '</div>';
     }
@@ -1099,8 +1110,9 @@
         '<td><span class="badge ' + badgeCls + '">' + t.qcStatus + '</span></td>' +
         '<td class="row">' +
           '<button type="button" data-action="open" data-id="' + t.id + '">Åbn</button>' +
+          '<button type="button" data-action="fit" data-id="' + t.id + '">FIT</button>' +
+          '<button type="button" data-action="json" data-id="' + t.id + '">JSON</button>' +
           '<button type="button" data-action="csv" data-id="' + t.id + '">CSV</button>' +
-          '<button type="button" data-action="tcx" data-id="' + t.id + '">TCX</button>' +
           '<button type="button" class="btn-danger" data-action="del" data-id="' + t.id + '">Slet</button>' +
         '</td></tr>';
     }
@@ -1284,8 +1296,9 @@
       for (var i = 0; i < all.length; i++) {
         if (all[i].id === id) {
           var safe = (all[i].name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-          if (act === 'csv') window.SRM.exporter.downloadCSV(safe + '.csv', all[i].samples);
-          else if (act === 'tcx') window.SRM.exporter.downloadTCX(safe + '.tcx', all[i]);
+          if (act === 'fit') window.SRM.exporter.downloadFIT(safe + '.fit', all[i]);
+          else if (act === 'json') window.SRM.exporter.downloadTestJSON(safe + '.json', all[i]);
+          else if (act === 'csv') window.SRM.exporter.downloadCSV(safe + '.csv', all[i].samples);
           break;
         }
       }
@@ -1506,13 +1519,17 @@
   el('recStopBtn').addEventListener('click', function () { stopAndSaveRecording(); });
   el('addMarkerBtn').addEventListener('click', function () { addMarker(); });
 
+  el('exportLiveFitBtn').addEventListener('click', function () {
+    var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    window.SRM.exporter.downloadFIT(safe + '.fit', buildTestRecordFromCurrentState());
+  });
+  el('exportLiveJsonBtn').addEventListener('click', function () {
+    var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    window.SRM.exporter.downloadTestJSON(safe + '.json', buildTestRecordFromCurrentState());
+  });
   el('exportLiveCsvBtn').addEventListener('click', function () {
     var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
     window.SRM.exporter.downloadCSV(safe + '.csv', state.samples);
-  });
-  el('exportLiveTcxBtn').addEventListener('click', function () {
-    var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-    window.SRM.exporter.downloadTCX(safe + '.tcx', buildTestRecordFromCurrentState());
   });
 
   el('testsTableWrap').addEventListener('click', async function (e) {
@@ -1549,12 +1566,15 @@
         series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
       }
       window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
+    } else if (action === 'fit' && test) {
+      var safeFit = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+      window.SRM.exporter.downloadFIT(safeFit + '.fit', test);
+    } else if (action === 'json' && test) {
+      var safeJson = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+      window.SRM.exporter.downloadTestJSON(safeJson + '.json', test);
     } else if (action === 'csv' && test) {
       var safeCsv = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
       window.SRM.exporter.downloadCSV(safeCsv + '.csv', test.samples);
-    } else if (action === 'tcx' && test) {
-      var safeTcx = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-      window.SRM.exporter.downloadTCX(safeTcx + '.tcx', test);
     } else if (action === 'del') {
       await window.SRM.storage.deleteTestRecord(id);
       if (activeDetailTest && activeDetailTest.id === id) {
@@ -1565,15 +1585,20 @@
     }
   });
 
+  el('detailExportFitBtn').addEventListener('click', function () {
+    if (!activeDetailTest) return;
+    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    window.SRM.exporter.downloadFIT(safe + '.fit', activeDetailTest);
+  });
+  el('detailExportJsonBtn').addEventListener('click', function () {
+    if (!activeDetailTest) return;
+    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    window.SRM.exporter.downloadTestJSON(safe + '.json', activeDetailTest);
+  });
   el('detailExportCsvBtn').addEventListener('click', function () {
     if (!activeDetailTest) return;
     var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
     window.SRM.exporter.downloadCSV(safe + '.csv', activeDetailTest.samples);
-  });
-  el('detailExportTcxBtn').addEventListener('click', function () {
-    if (!activeDetailTest) return;
-    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-    window.SRM.exporter.downloadTCX(safe + '.tcx', activeDetailTest);
   });
   el('detailPrintBtn').addEventListener('click', function () {
     if (activeDetailTest) window.SRM.exporter.printTestReport(activeDetailTest);
@@ -1643,7 +1668,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.13.0',
+      appVersion: '9.14.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopAndSaveRecording(); }
     });
