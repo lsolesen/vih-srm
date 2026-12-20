@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="description" content="Laboratoriestyring, trappetest, Wingate og sprint-analyse til SRM High Performance Ergometer." />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>SRM Ergometer Lab</title>
@@ -12,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.14.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.15.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -22,7 +23,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.14</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.15</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -191,11 +192,14 @@
         <canvas id="chart" width="1140" height="290"></canvas>
 
         <div id="stepVisualWrap" style="display: none;">
-          <div class="row" style="justify-content: space-between; margin-top: 0.6rem;">
-            <span style="font-size:0.78rem; color:var(--muted); text-transform:uppercase; font-weight:600;">Trappeprofil</span>
-            <span id="stepBannerInfo" style="font-size:0.84rem; color:var(--text); font-weight:600;"></span>
+          <div class="step-visual-header">
+            <div class="row" style="gap: 0.55rem;">
+              <span class="step-visual-title">Trappe / Protokol</span>
+              <span id="stepCadencePill" class="target-rpm-pill" style="display: none;">MÅL: -- RPM</span>
+            </div>
+            <span id="stepBannerInfo" class="step-banner-info"></span>
           </div>
-          <canvas id="stepCanvas" width="1140" height="112"></canvas>
+          <canvas id="stepCanvas" width="1140" height="132"></canvas>
         </div>
 
         <div id="liveResultBanner" class="result-banner" style="display: none;">
@@ -291,8 +295,8 @@
 
             <div class="row" style="margin-bottom: 0.55rem;">
               <span style="font-size:0.78rem; color:var(--muted);">Kalibreringsskabeloner:</span>
-              <button id="loadCalManualBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;">Manuel Bremse (90s)</button>
-              <button id="loadCalErgBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;">ERG Reference (60s)</button>
+              <button id="loadCalManualBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;" title="7 rolige trin (60s opstart + 40-50s trin) så det tunge svinghjul falder helt til ro">Manuel Bremse (5m30s)</button>
+              <button id="loadCalErgBtn" type="button" style="font-size:0.8rem; padding:0.32rem 0.58rem;" title="60s blød opstart + 40-45s ERG trinskift og kadenceskift">ERG Reference (3m30s)</button>
             </div>
 
             <textarea id="workoutTextInput" rows="4" style="width:100%; background:var(--card-dark); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:0.5rem; font-family:monospace; font-size:0.8rem; resize:vertical;" placeholder="Indsæt Intervals.icu tekst her (f.eks. - 3m 150W 85rpm eller - 15s brake=1200 70rpm) og klik Indlæs tekst..."></textarea>
@@ -599,7 +603,7 @@
 
         <div class="row" style="justify-content: space-between;">
           <div>
-            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.14.0</strong></span>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.15.0</strong></span>
             <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
           </div>
           <div class="row">
@@ -617,16 +621,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.14.0" defer></script>
-  <script src="./js/audio.js?v=9.14.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.14.0" defer></script>
-  <script src="./js/storage.js?v=9.14.0" defer></script>
-  <script src="./js/metrics.js?v=9.14.0" defer></script>
-  <script src="./js/workout.js?v=9.14.0" defer></script>
-  <script src="./js/charts.js?v=9.14.0" defer></script>
-  <script src="./js/export.js?v=9.14.0" defer></script>
-  <script src="./js/protocol.js?v=9.14.0" defer></script>
-  <script src="./js/pwa.js?v=9.14.0" defer></script>
-  <script src="./js/app.js?v=9.14.0" defer></script>
+  <script src="./js/utils.js?v=9.15.0" defer></script>
+  <script src="./js/audio.js?v=9.15.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.15.0" defer></script>
+  <script src="./js/storage.js?v=9.15.0" defer></script>
+  <script src="./js/metrics.js?v=9.15.0" defer></script>
+  <script src="./js/workout.js?v=9.15.0" defer></script>
+  <script src="./js/charts.js?v=9.15.0" defer></script>
+  <script src="./js/export.js?v=9.15.0" defer></script>
+  <script src="./js/protocol.js?v=9.15.0" defer></script>
+  <script src="./js/pwa.js?v=9.15.0" defer></script>
+  <script src="./js/app.js?v=9.15.0" defer></script>
 </body>
 </html>

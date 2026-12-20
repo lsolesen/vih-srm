@@ -334,51 +334,63 @@
               state.smoothFly = state.smoothFly * (1 - alphaFly) + effFly * alphaFly;
             }
 
-            // 1. 9-punkts 2D kalibreret hvirvelstrøms-model på tværs af 50-100 RPM og 90-320 W:
-            //    W = 18 + 0.0016435 * B^1.490 * (F / 8000)^1.538
-            var fNormSmooth = Math.max(0.42, Math.min(1.75, state.smoothFly / 8000));
+            // 1. 9-punkts 2D kalibreret hvirvelstrøms-model:
+            //    Under opstart (<68 RPM) bruges mindst F=6400 (~71 RPM) i feedforward,
+            //    så regulatoren ALDRIG smækker en høj kompensationsbremse på under spin-up!
+            var spinupFloorFly = cad < 68 ? Math.max(state.smoothFly, 6400) : state.smoothFly;
+            var fNormSmooth = Math.max(0.55, Math.min(1.75, spinupFloorFly / 8000));
             var netTargetW = Math.max(6, state.targetWatts - 18);
             var bFeedforward = Math.pow(netTargetW / (0.0016435 * Math.pow(fNormSmooth, 1.538)), 1 / 1.490);
+
+            // Blødt kadence-loft under spin-up (op til 64 RPM) så svinghjulet kommer let i gang
+            var maxAllowedBrake = cad < 64
+              ? Math.round(780 + Math.max(0, cad - 22) * 34)
+              : 4095;
 
             if (state.brakeIsIdle) {
               state.ergITrim = 0;
               state.ergLockedBrake = 0;
               state.ergSteadyCount = 0;
+              state.ergSpinupTicks = 0;
               state.lastErgFly = effFly;
               state.lastErgCad = cad;
               state.lastErgUpdateMs = nowMs;
-              state.brakeLevel = Math.round(Math.max(300, Math.min(2600, bFeedforward * 0.90)));
+              // Start blødt ved ~78% af normal 82-RPM bremse (aldrig over maxAllowedBrake)
+              var bNominalStart = Math.pow(netTargetW / (0.0016435 * Math.pow(7400 / 8000, 1.538)), 1 / 1.490);
+              state.brakeLevel = Math.round(Math.max(350, Math.min(maxAllowedBrake, bNominalStart * 0.78)));
+              state._ergTargetBrake = state.brakeLevel;
               state.brakeIsIdle = false;
             }
 
             // 2. Opdatér KUN ved ny reel 1 Hz SRM-pedalmåling
             if (hasCrankPacket && state.raw13a > 0) {
+              state.ergSpinupTicks = (state.ergSpinupTicks || 0) + 1;
               var dtSec = Math.max(0.45, Math.min(3.0, (nowMs - (state.lastErgUpdateMs || nowMs)) / 1000));
               var dFlyPerSec = (effFly - (state.lastErgFly || effFly)) / dtSec;
               var cadDelta = Math.abs(cad - (state.lastErgCad || cad));
 
               // Kompensér for svinghjulets inerti ved acceleration/deceleration
-              var fNormInst = Math.max(0.42, Math.min(1.75, effFly / 8000));
-              var pAccelEst = Math.max(-35, Math.min(35, 24.0 * fNormInst * (dFlyPerSec / 100)));
+              var fNormInst = Math.max(0.50, Math.min(1.75, effFly / 8000));
+              var pAccelEst = Math.max(-45, Math.min(45, 24.0 * fNormInst * (dFlyPerSec / 100)));
               var steadyEquivWatts = watts - 0.75 * pAccelEst;
               var errSteady = state.targetWatts - steadyEquivWatts;
               var deadbandW = Math.max(4.5, state.targetWatts * 0.03); // ±3% (min ±4.5 W)
 
-              if (Math.abs(errSteady) <= deadbandW && cadDelta <= 1.8) {
+              if (cad >= 60 && Math.abs(errSteady) <= deadbandW && cadDelta <= 1.8) {
                 state.ergSteadyCount = (state.ergSteadyCount || 0) + 1;
-                // Lås bremsen helt fast på ét tal når kadence og watt har stabiliseret sig!
                 if (state.ergSteadyCount >= 2 && !state.ergLockedBrake) {
                   state.ergLockedBrake = state.brakeLevel;
                 }
               } else {
-                // Frigør lås hvis rytteren skifter kadence (>2.5 RPM) eller afviger tydeligt fra mål-watt (>deadband * 1.6)
-                if (cadDelta > 2.5 || Math.abs(errSteady) > deadbandW * 1.6) {
+                if (cadDelta > 2.2 || Math.abs(errSteady) > deadbandW * 1.5) {
                   state.ergLockedBrake = 0;
                   state.ergSteadyCount = 0;
                 }
-                if (!state.ergLockedBrake) {
-                  var kiStep = Math.max(-55, Math.min(55, errSteady * 1.6));
-                  state.ergITrim = Math.max(-650, Math.min(650, (state.ergITrim || 0) + kiStep));
+                // Frys positiv I-opbygning under lav kadence (<58 RPM), men tillad altid hurtig nedregulering ved overshoot
+                if (!state.ergLockedBrake && (cad >= 58 || errSteady < 0)) {
+                  var kiGain = errSteady < -18 ? 2.1 : 1.65;
+                  var kiStep = Math.max(-95, Math.min(65, errSteady * kiGain));
+                  state.ergITrim = Math.max(-750, Math.min(700, (state.ergITrim || 0) + kiStep));
                 }
               }
 
@@ -387,22 +399,28 @@
               state.lastErgUpdateMs = nowMs;
             }
 
-            // 3. Hold bremsen rolig mellem 1 Hz opdateringer og lås fast når stabil
-            var maxAllowedBrake = cad < 52 ? Math.round(950 + (cad - 22) * 75) : 4095;
-            if (state.ergLockedBrake > 0 && cad >= 52) {
+            // 3. Asymmetrisk slew-rate: hurtig frigivelse ved overshoot/kadenceløft, rolig ved finjustering
+            if (state.ergLockedBrake > 0 && cad >= 60) {
               state.brakeLevel = Math.min(maxAllowedBrake, state.ergLockedBrake);
               el('mBrakeSub').textContent = 'ERG låst (stabil)';
             } else if (hasCrankPacket || !state._ergTargetBrake) {
-              var desiredBrake = Math.max(200, Math.min(maxAllowedBrake, bFeedforward + (state.ergITrim || 0)));
+              var desiredBrake = Math.max(250, Math.min(maxAllowedBrake, bFeedforward + (state.ergITrim || 0)));
               state._ergTargetBrake = desiredBrake;
               var deltaB = desiredBrake - state.brakeLevel;
-              var maxSlew = 24;
+              var rawErrW = state.targetWatts - watts;
+
+              // Tillad langt hurtigere bremseændring når afvigelsen er tydelig (især ved overshoot >18 W)
+              var maxSlewUp = rawErrW > 30 ? 85 : 46;
+              var maxSlewDown = rawErrW < -25 ? 145 : (rawErrW < -12 ? 95 : 58);
+              var maxSlew = deltaB < 0 ? maxSlewDown : maxSlewUp;
+              var glideFrac = Math.abs(rawErrW) > 18 ? 0.68 : 0.45;
+
               if (Math.abs(deltaB) > maxSlew) {
                 state.brakeLevel = Math.round(state.brakeLevel + (deltaB > 0 ? maxSlew : -maxSlew));
               } else if (Math.abs(deltaB) >= 3) {
-                state.brakeLevel = Math.round(state.brakeLevel + 0.35 * deltaB);
+                state.brakeLevel = Math.round(state.brakeLevel + glideFrac * deltaB);
               }
-              el('mBrakeSub').textContent = cad < 52 ? 'Blød opstart' : 'ERG tilpasser...';
+              el('mBrakeSub').textContent = cad < 64 ? 'Blød opstart' : 'ERG tilpasser...';
             }
             await sendBrakeSmart(state, state.brakeLevel, true, forceBrakeSync);
           } else {

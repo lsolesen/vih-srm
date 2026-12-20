@@ -63,7 +63,7 @@
     var payload = {
       schema: 'srm-ergometer-lab-test/v1',
       app: 'SRM Ergometer Lab PWA',
-      version: '9.14.0',
+      version: '9.15.0',
       exportedAt: new Date().toISOString(),
       calibration: getCalibrationSnapshot(testObj),
       test: {
@@ -587,7 +587,7 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: '9.14.0',
+      version: '9.15.0',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,

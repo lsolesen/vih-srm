@@ -338,6 +338,7 @@
     wrap.style.display = 'block';
     if (!stepCanvas) return true;
 
+    var isRider = document.body.classList.contains('rider-mode');
     var pal = getPalette();
     var blocks = wk.blocks;
     var totalSec = window.SRM.workout.totalDurationSec(wk) || 1;
@@ -347,30 +348,33 @@
       var v = b.mode === 'MANUAL' ? Math.round((b.brake || 1500) / 10) : Math.max(b.startW || 0, b.endW || 0);
       if (v > maxVal) maxVal = v;
     }
-    maxVal = maxVal * 1.15;
+    maxVal = maxVal * 1.18;
 
-    var surf = prepareCanvas(stepCanvas, 1140, 112);
+    var surf = prepareCanvas(stepCanvas, 1140, isRider ? 168 : 132);
     var c = surf.ctx, w = surf.w, h = surf.h;
     c.clearRect(0, 0, w, h);
 
-    var padX = 10, padBottom = 18, padTop = 18;
+    var padX = 10;
+    var padBottom = isRider ? 34 : 26;
+    var padTop = isRider ? 26 : 20;
     var usableW = w - padX * 2;
-    var usableH = h - padTop - padBottom;
+    var usableH = Math.max(36, h - padTop - padBottom);
     var curX = padX;
 
     for (var idx = 0; idx < blocks.length; idx++) {
       var blk = blocks[idx];
-      var bw = Math.max(6, (blk.durationSec / totalSec) * usableW);
+      var bw = Math.max(8, (blk.durationSec / totalSec) * usableW);
       var v1 = blk.mode === 'MANUAL' ? Math.round((blk.brake || 1500) / 10) : (blk.startW || 0);
       var v2 = blk.mode === 'MANUAL' ? v1 : (blk.endW || v1);
-      var h1 = Math.max(10, (v1 / maxVal) * usableH);
-      var h2 = Math.max(10, (v2 / maxVal) * usableH);
+      var h1 = Math.max(14, (v1 / maxVal) * usableH);
+      var h2 = Math.max(14, (v2 / maxVal) * usableH);
       var yBase = h - padBottom;
       var y1 = yBase - h1;
       var y2 = yBase - h2;
 
       var isDone = state.workoutActive && idx < state.workoutBlockIdx;
       var isCurrent = state.workoutActive && idx === state.workoutBlockIdx;
+      var isNext = state.workoutActive && idx === state.workoutBlockIdx + 1;
 
       c.beginPath();
       c.moveTo(curX + 1, yBase);
@@ -382,23 +386,71 @@
       c.fillStyle = isDone
         ? 'rgba(56, 189, 248, 0.30)'
         : isCurrent
-          ? 'rgba(34, 197, 94, 0.30)'
-          : (blk.mode === 'MANUAL' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(100, 116, 139, 0.24)');
+          ? 'rgba(34, 197, 94, 0.24)'
+          : (blk.mode === 'MANUAL' ? 'rgba(245, 158, 11, 0.22)' : 'rgba(100, 116, 139, 0.24)');
       c.fill();
 
-      c.strokeStyle = isCurrent ? pal.cad : (isDone ? pal.watt : pal.border);
-      c.lineWidth = isCurrent ? 2 : 1;
+      // Vis live fremdrift inde i den aktive blok
+      if (isCurrent && blk.durationSec > 0) {
+        var prog = Math.max(0, Math.min(1, (state.workoutSecInBlock || 0) / blk.durationSec));
+        var pw = Math.max(0, (bw - 2) * prog);
+        if (pw > 1) {
+          var yProg = y1 + (y2 - y1) * prog;
+          c.beginPath();
+          c.moveTo(curX + 1, yBase);
+          c.lineTo(curX + 1, y1);
+          c.lineTo(curX + 1 + pw, yProg);
+          c.lineTo(curX + 1 + pw, yBase);
+          c.closePath();
+          c.fillStyle = 'rgba(34, 197, 94, 0.44)';
+          c.fill();
+        }
+      }
+
+      c.strokeStyle = isCurrent ? pal.cad : (isDone ? pal.watt : (isNext ? pal.warn : pal.border));
+      c.lineWidth = isCurrent ? (isRider ? 3 : 2.4) : (isNext ? 1.6 : 1);
       c.stroke();
 
-      if (bw >= 34) {
-        c.fillStyle = isCurrent ? pal.text : pal.muted;
-        c.font = isCurrent ? 'bold 11px system-ui, sans-serif' : '10px system-ui, sans-serif';
+      if (bw >= 32) {
+        var midX = curX + bw / 2;
+        var topY = Math.min(y1, y2);
         c.textAlign = 'center';
+
+        // Øverste label: Watt eller Bremse
+        c.fillStyle = isCurrent ? pal.text : pal.muted;
+        var topFontPx = isRider ? (isCurrent ? 16 : 13) : (isCurrent ? 13 : 11);
+        c.font = (isCurrent ? '800 ' : '600 ') + topFontPx + 'px system-ui, sans-serif';
         var topTxt = blk.mode === 'MANUAL' ? ('B' + blk.brake) : (blk.mode === 'FREE' ? 'FRI' : (blk.startW + 'W'));
-        c.fillText(topTxt, curX + bw / 2, Math.max(12, Math.min(y1, y2) - 4));
+        c.fillText(topTxt, midX, Math.max(topFontPx, topY - 6));
+
+        // Kadence-mål: Tydeligt både under søjlen og som stort badge inde i den aktive/næste blok
         if (blk.cadence) {
-          c.fillStyle = pal.cad;
-          c.fillText(blk.cadence + 'r', curX + bw / 2, h - 4);
+          var cadFontPx = isRider ? (isCurrent ? 18 : 14) : (isCurrent ? 14 : 12);
+          c.font = (isCurrent || isNext ? '800 ' : '700 ') + cadFontPx + 'px system-ui, sans-serif';
+          var cadTxt = bw >= (isRider ? 76 : 62) ? (blk.cadence + ' RPM') : (blk.cadence + 'r');
+
+          if (isCurrent && bw >= 54 && Math.min(h1, h2) >= (isRider ? 42 : 34)) {
+            // Tegn kontrast-pille midt i den aktive søjle så rytteren kan aflæse Mål-RPM på 2 meters afstand
+            var pillPadX = isRider ? 10 : 7;
+            var pillH = isRider ? 26 : 20;
+            var tw = c.measureText(cadTxt).width;
+            var pwBox = Math.min(bw - 6, tw + pillPadX * 2);
+            var pxBox = midX - pwBox / 2;
+            var pyBox = yBase - Math.min(h1, h2) / 2 - pillH / 2;
+            c.fillStyle = 'rgba(15, 23, 42, 0.84)';
+            c.fillRect(pxBox, pyBox, pwBox, pillH);
+            c.strokeStyle = pal.cad;
+            c.lineWidth = 1.5;
+            c.strokeRect(pxBox, pyBox, pwBox, pillH);
+            c.fillStyle = '#4ade80';
+            c.fillText(cadTxt, midX, pyBox + pillH - (isRider ? 6 : 5));
+          }
+
+          // Også tydelig kadence-linje på bundaksen under alle blokke
+          var botFontPx = isRider ? (isCurrent ? 16 : 13) : (isCurrent ? 13 : 11);
+          c.font = (isCurrent ? '800 ' : '700 ') + botFontPx + 'px system-ui, sans-serif';
+          c.fillStyle = isCurrent ? pal.cad : (isNext ? pal.warn : pal.cad);
+          c.fillText(cadTxt, midX, h - (isRider ? 9 : 6));
         }
       }
 

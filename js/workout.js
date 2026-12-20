@@ -2,27 +2,31 @@
   window.SRM = window.SRM || {};
 
   // Built-in calibration workouts (Intervals.icu-compatible syntax + brake=XXXX lab extension)
+  // Lange trin + 60s startblok så både rytter og tungt svinghjul når 100% steady-state på hvert punkt
   var PRESETS = {
     cal_manual: {
-      name: 'Kalibrering: Manuel Bremse (90s)',
+      name: 'Kalibrering: Manuel Bremse (5m30s)',
       text: [
-        '# Manuel bremse-test: hold fast Rohloff-gear',
-        '- 15s brake=1200 70rpm "Bremse 1200 @ 70 RPM"',
-        '- 15s brake=1200 90rpm "Bremse 1200 @ 90 RPM"',
-        '- 15s brake=2000 70rpm "Bremse 2000 @ 70 RPM"',
-        '- 15s brake=2000 90rpm "Bremse 2000 @ 90 RPM"',
-        '- 15s brake=2800 70rpm "Bremse 2800 @ 70 RPM"',
-        '- 15s brake=2800 90rpm "Bremse 2800 @ 90 RPM"'
+        '# Manuel bremse-kalibrering (5m30s): hold SAMME Rohloff-gear hele vejen',
+        '# Første trin er 60s så du kan starte roligt op og ramme 75 RPM uden stress',
+        '- 60s brake=1200 75rpm "Opstart & lås 75 RPM (B1200)"',
+        '- 40s brake=1200 92rpm "Øg roligt til 92 RPM (B1200)"',
+        '- 45s brake=1800 92rpm "Hold 92 RPM (B1800)"',
+        '- 45s brake=1800 75rpm "Sænk roligt til 75 RPM (B1800)"',
+        '- 45s brake=2400 75rpm "Hold 75 RPM (B2400)"',
+        '- 45s brake=2400 90rpm "Øg roligt til 90 RPM (B2400)"',
+        '- 50s brake=2900 80rpm "Afslut stabilt ved 80 RPM (B2900)"'
       ].join('\n')
     },
     cal_erg: {
-      name: 'Kalibrering: ERG Reference (60s)',
+      name: 'Kalibrering: ERG Reference (3m30s)',
       text: [
-        '# ERG reference-test: trinskift + kadenceskift',
-        '- 20s 120W 85rpm "120 W @ 85 RPM"',
-        '- 20s 180W 85rpm "180 W @ 85 RPM"',
-        '- 10s 180W 70rpm "180 W @ 70 RPM (sænk roligt)"',
-        '- 10s 180W 85rpm "180 W @ 85 RPM (tilbage)"'
+        '# ERG reference- og kadencetest (3m30s): tester blød opstart, trinskift og kadenceskift',
+        '- 60s 120W 85rpm "Opstart & stabil 120 W @ 85 RPM"',
+        '- 45s 180W 85rpm "Trinskift 180 W @ 85 RPM"',
+        '- 40s 180W 72rpm "Sænk roligt til 72 RPM (180 W)"',
+        '- 40s 180W 92rpm "Øg roligt til 92 RPM (180 W)"',
+        '- 25s 140W 85rpm "Nedregulering 140 W @ 85 RPM"'
       ].join('\n')
     }
   };

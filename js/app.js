@@ -138,14 +138,41 @@
     if (el('addMarkerBtn')) el('addMarkerBtn').disabled = !timeRunning;
     if (el('riderMarkerBtn')) el('riderMarkerBtn').disabled = !timeRunning;
 
+    if (el('stepCadencePill') && !state.workoutActive) {
+      el('stepCadencePill').style.display = 'none';
+    }
+    if (el('mCadSub') && !state.workoutActive) {
+      el('mCadSub').classList.remove('has-target-rpm');
+    }
+
     if (state.workoutActive && state.loadedWorkout) {
       var curBlk = state.loadedWorkout.blocks[state.workoutBlockIdx];
+      var nextBlk = state.loadedWorkout.blocks[state.workoutBlockIdx + 1] || null;
       var leftBlk = curBlk ? Math.max(0, curBlk.durationSec - state.workoutSecInBlock) : 0;
       el('mTimeLabel').textContent = 'Protokol (' + (state.workoutBlockIdx + 1) + '/' + state.loadedWorkout.blocks.length + ')';
       el('mTime').textContent = formatTime(leftBlk);
       el('mTimeSub').textContent = curBlk ? (curBlk.label + (curBlk.cadence ? (' • Mål: ' + curBlk.cadence + ' RPM') : '')) : '';
       if (el('mCadSub') && curBlk) {
-        el('mCadSub').textContent = curBlk.cadence ? ('Mål: ' + curBlk.cadence + ' RPM') : ' ';
+        if (curBlk.cadence) {
+          var cadDiff = state.connected && state.cadence > 10 ? (state.cadence - curBlk.cadence) : null;
+          var diffStr = cadDiff !== null ? (' (' + (cadDiff > 0 ? '+' : '') + cadDiff + ')') : '';
+          el('mCadSub').textContent = 'MÅL: ' + curBlk.cadence + ' RPM' + diffStr;
+          el('mCadSub').classList.add('has-target-rpm');
+        } else {
+          el('mCadSub').textContent = ' ';
+          el('mCadSub').classList.remove('has-target-rpm');
+        }
+      }
+      if (el('stepCadencePill')) {
+        if (curBlk && curBlk.cadence) {
+          var nextRpmTxt = (leftBlk <= 10 && nextBlk && nextBlk.cadence && nextBlk.cadence !== curBlk.cadence)
+            ? ('  →  Næste: ' + nextBlk.cadence + ' RPM om ' + leftBlk + 's')
+            : '';
+          el('stepCadencePill').textContent = 'MÅL-KADENCE: ' + curBlk.cadence + ' RPM' + nextRpmTxt;
+          el('stepCadencePill').style.display = 'inline-flex';
+        } else {
+          el('stepCadencePill').style.display = 'none';
+        }
       }
     } else if (state.perfActive) {
       if (state.perfLeadInLeft > 0) {
@@ -940,7 +967,8 @@
     el('workoutToggleBtn').textContent = 'Start Protokol';
     el('workoutToggleBtn').className = 'btn-success';
     el('workoutNextBtn').disabled = true;
-    if (el('mCadSub')) el('mCadSub').textContent = '\u00a0';
+    if (el('mCadSub')) { el('mCadSub').textContent = '\u00a0'; el('mCadSub').classList.remove('has-target-rpm'); }
+    if (el('stepCadencePill')) el('stepCadencePill').style.display = 'none';
     if (autoSave && el('autoRecWorkout').checked && state.recording) {
       await stopAndSaveRecording();
     }
@@ -1005,6 +1033,13 @@
         advanceWorkoutBlock();
         return;
       }
+      var totS = window.SRM.workout.totalDurationSec(state.loadedWorkout);
+      var leftInBlk = Math.max(0, blk.durationSec - state.workoutSecInBlock);
+      el('stepBannerInfo').textContent =
+        'Blok ' + (state.workoutBlockIdx + 1) + '/' + state.loadedWorkout.blocks.length +
+        ': ' + blk.label + ' (' + formatTime(leftInBlk) + ' tilbage • Total ' +
+        formatTime(state.workoutTotalElapsedS) + ' / ' + formatTime(totS) + ')';
+      window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
       refreshTimeCard();
     }, 1000);
   }
@@ -1668,7 +1703,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.14.0',
+      appVersion: '9.15.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopAndSaveRecording(); }
     });

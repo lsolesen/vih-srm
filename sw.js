@@ -1,4 +1,4 @@
-const APP_VERSION = '9.14.0';
+const APP_VERSION = '9.15.0';
 const CACHE_NAME = 'srm-ergometer-lab-v' + APP_VERSION;
 const ASSETS = [
   './',

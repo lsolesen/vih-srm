@@ -972,3 +972,66 @@ canvas#detailChart {
   height: 230px;
   display: block;
 }
+
+/* v9.15 High-visibility Target RPM in staircase & Athlete/Rider Mode */
+.step-visual-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  margin-bottom: 0.3rem;
+}
+.step-visual-title {
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.step-banner-info {
+  font-size: 0.86rem;
+  color: var(--text);
+  font-weight: 600;
+}
+.target-rpm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.68rem;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1.5px solid var(--cad);
+  color: var(--cad);
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+#mCadSub.has-target-rpm {
+  color: var(--cad);
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+canvas#stepCanvas {
+  height: 132px;
+}
+body.rider-mode canvas#stepCanvas {
+  height: 172px;
+}
+body.rider-mode .step-visual-title {
+  font-size: 0.95rem;
+}
+body.rider-mode .step-banner-info {
+  font-size: 1.12rem;
+}
+body.rider-mode .target-rpm-pill {
+  font-size: 1.35rem;
+  padding: 0.32rem 1.05rem;
+  border-width: 2px;
+}
+body.rider-mode #mCadSub.has-target-rpm {
+  font-size: 1.35rem;
+}
+body.rider-mode canvas#chart {
+  min-height: 290px;
+}
