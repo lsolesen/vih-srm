@@ -63,7 +63,7 @@
     var payload = {
       schema: 'srm-ergometer-lab-test/v1',
       app: 'SRM Ergometer Lab PWA',
-      version: '9.18.0',
+      version: '9.19.0',
       exportedAt: new Date().toISOString(),
       calibration: getCalibrationSnapshot(testObj),
       test: {
@@ -561,8 +561,23 @@
       { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
     );
     var cards = window.SRM.metrics.renderSummaryCardsHtml(s).replace(/res-item/g, 'p-box');
-    var stagesHtml = '';
-    if (s.stages && s.stages.length > 0) {
+    var wingateImgHtml = '';
+    if ((test.testType === 'WINGATE_30' || test.testType === 'PEAK_6S') && window.SRM.charts && window.SRM.charts.drawWingateAnalysisChart) {
+      try {
+        var offC = document.createElement('canvas');
+        offC.width = 1100;
+        offC.height = 280;
+        var okChart = window.SRM.charts.drawWingateAnalysisChart(offC, Object.assign({}, test, { summary: s }), true);
+        if (okChart) {
+          wingateImgHtml = '<div style="margin:0.8rem 0;"><h3 style="margin:0 0 0.35rem; font-size:0.95rem;">' +
+            (test.testType === 'WINGATE_30' ? 'Wingate 30s Effekt- &amp; Udmattelsesprofil' : '6s Peak Sprint-profil') +
+            '</h3><img src="' + offC.toDataURL('image/png') + '" style="width:100%; border:1px solid #cbd5e1; border-radius:6px;" /></div>';
+        }
+      } catch (e) {}
+    }
+
+    var stagesHtml = window.SRM.metrics.renderStagesTableHtml(s.stages, s);
+    if (!stagesHtml && s.stages && s.stages.length > 0) {
       stagesHtml = '<h3>Trin- &amp; Blok-oversigt</h3><table><thead><tr><th>Trin / Blok</th><th>Mål / Bremse</th><th>Tidsvægtet Gns (W)</th><th>Stabil slutfase (W)</th><th>Kadence (RPM)</th><th>Puls (BPM)</th></tr></thead><tbody>';
       for (var i = 0; i < s.stages.length; i++) {
         var st = s.stages[i];
@@ -578,6 +593,7 @@
       '<p><strong>Test:</strong> ' + escapeHtml(test.name) + ' &bull; <strong>Dato:</strong> ' + escapeHtml(new Date(test.createdAt).toLocaleString('da-DK')) +
       ' &bull; <strong>Vægt:</strong> ' + (test.athleteWeight || 75) + ' kg &bull; <strong>Varighed:</strong> ' + test.durationS + ' sek &bull; <strong>QC:</strong> ' + test.qcStatus + '</p>' +
       '<div class="p-grid">' + cards + '</div>' +
+      wingateImgHtml +
       stagesHtml +
       '<p style="margin-top:1.2rem; font-size:0.78rem; color:#475569;">Hardware: SRM High Performance Ergometer (Mærkat Slope ' + escapeHtml(el('labelSlope') ? el('labelSlope').value : '20.82') + ' Hz/Nm, Watt-faktor ' + escapeHtml(el('wattScale').value) + ').</p>';
     window.print();
@@ -587,7 +603,7 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: '9.18.0',
+      version: '9.19.0',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,

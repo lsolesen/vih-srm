@@ -274,40 +274,25 @@
             ? ('Fri / Vej-modstand (' + desiredTurboBrake + ')')
             : 'Fri (Kun inerti • Turbo)';
         } else if (state.mode === 'PERF') {
-          var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
-          if (loadSel === 'FREE') {
-            desiredTurboBrake = 0;
-            turboSubText = 'Fri bremse = 0 (Turbo)';
-          } else if (loadSel === 'TORQUE') {
-            desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
-            turboSubText = 'Fast test-bremse (' + desiredTurboBrake + ')';
+          var fullTestBrake = Math.max(0, Math.min(4095, Math.round(Number(state.perfActiveBrake) || 0)));
+          if (!state.perfActive) {
+            desiredTurboBrake = fullTestBrake > 0 ? Math.min(fullTestBrake, 1150) : 0;
+            turboSubText = desiredTurboBrake > 0 ? ('Indrulning (' + desiredTurboBrake + ' → ' + fullTestBrake + ')') : 'Fri (Kun inerti • Turbo)';
+          } else if (state.perfPhase === 'REST_COOLDOWN') {
+            desiredTurboBrake = fullTestBrake > 0 ? Math.min(fullTestBrake, 1050) : 0;
+            turboSubText = 'Pause-rul (lette ben • ' + desiredTurboBrake + ')';
+          } else if (state.perfPhase === 'ARMED' && state.perfEasyRollIn && fullTestBrake > 1150) {
+            desiredTurboBrake = 1150;
+            turboSubText = 'Indrulning (1150 → låser ' + fullTestBrake + ' ved antrit)';
+          } else if (state.perfPhase === 'COUNTDOWN' && state.perfEasyRollIn && fullTestBrake > 1150 && ((state.perfCountdownEndMs || 0) - Date.now()) > 1200) {
+            desiredTurboBrake = 1150;
+            turboSubText = 'Nedtælling (låser ' + fullTestBrake + ' om 1s)';
           } else {
-            // Smart AUTO pr. testtype
-            if (state.currentTestType === 'WINGATE_30') {
-              desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
-              turboSubText = 'Fast Wingate-bremse (' + desiredTurboBrake + ')';
-            } else if (state.currentTestType === 'ALLOUT_5M') {
-              desiredTurboBrake = Math.max(0, Math.min(4095, Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350));
-              turboSubText = '5m All-Out bremse (' + desiredTurboBrake + ')';
-            } else {
-              var b6 = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
-              desiredTurboBrake = Math.max(0, Math.min(4095, isNaN(b6) ? 1300 : b6));
-              turboSubText = desiredTurboBrake > 0
-                ? ('6s Basis-bremse (' + desiredTurboBrake + ')')
-                : 'Fri (Kun inerti • Turbo)';
-            }
-          }
-
-          // Under hvilepause mellem gentagne sprinter sænkes en tung bremse automatisk til let rullemodstand (1050),
-          // og sættes op på fuld test-bremse igen de sidste 5 sek før næste sprint armeres!
-          if (state.perfActive && state.perfPhase === 'REST_COOLDOWN' && desiredTurboBrake > 1100) {
-            var msToArm = (state.perfRestEndMs || 0) - Date.now();
-            if (msToArm > 5000) {
-              desiredTurboBrake = 1050;
-              turboSubText = 'Pause-rul (lette ben • 1050)';
-            } else {
-              turboSubText = 'Gør klar – bremse sat (' + desiredTurboBrake + ')';
-            }
+            desiredTurboBrake = fullTestBrake;
+            var tName = state.currentTestType === 'WINGATE_30'
+              ? 'Wingate-bremse'
+              : (state.currentTestType === 'ALLOUT_5M' ? '5m All-Out bremse' : '6s Sprint-bremse');
+            turboSubText = desiredTurboBrake > 0 ? (tName + ' (' + desiredTurboBrake + ')') : 'Fri (Kun inerti • Turbo)';
           }
         }
 
@@ -656,28 +641,21 @@
         w = Math.max(0, state.manualBrake * 0.0894 - 11.5 + Math.sin(t) * 6);
         state.brakeLevel = state.manualBrake;
       } else if (state.mode === 'PERF') {
-        var simLoadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
-        var simB = 0;
-        if (simLoadSel === 'TORQUE') {
-          simB = Number(el('perfBrakeVal').value) || 2850;
-        } else if (simLoadSel === 'AUTO') {
-          if (state.currentTestType === 'WINGATE_30') simB = Number(el('perfBrakeVal').value) || 2850;
-          else if (state.currentTestType === 'ALLOUT_5M') simB = Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350;
-          else simB = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
-        }
-        if (state.perfActive && state.perfPhase === 'REST_COOLDOWN' && simB > 1100 && ((state.perfRestEndMs || 0) - Date.now()) > 5000) {
-          simB = 1050;
+        var fullSimB = Math.max(0, Number(state.perfActiveBrake) || 2500);
+        var simB = fullSimB;
+        if (!state.perfActive || state.perfPhase === 'REST_COOLDOWN' || (state.perfPhase === 'ARMED' && state.perfEasyRollIn)) {
+          simB = fullSimB > 0 ? Math.min(fullSimB, 1150) : 0;
         }
         state.brakeLevel = simB;
         if (state.perfActive && state.perfPhase === 'SPRINTING') {
           var sec = state.perfElapsedMs / 1000;
           if (state.currentTestType === 'WINGATE_30') {
-            cad = Math.round(134 - sec * 1.15);
-            var peakSim = 980;
-            w = sec < 2.2 ? (360 + (sec / 2.2) * (peakSim - 360)) : (peakSim * Math.exp(-0.016 * (sec - 2.2))) + (Math.random() - 0.5) * 18;
+            cad = Math.round(132 - sec * 1.35);
+            var peakSim = 1020;
+            w = sec < 2.1 ? (390 + (sec / 2.1) * (peakSim - 390)) : (peakSim * Math.exp(-0.0175 * (sec - 2.1))) + (Math.random() - 0.5) * 16;
           } else if (state.currentTestType === 'PEAK_6S') {
-            cad = Math.round(145 + Math.sin(sec) * 6);
-            w = sec < 1.5 ? (480 + (sec / 1.5) * 660) : (1140 - (sec - 1.5) * 24) + (Math.random() - 0.5) * 20;
+            cad = Math.round(126 + Math.sin(sec * 0.8) * 7);
+            w = sec < 1.6 ? (480 + (sec / 1.6) * 670) : (1150 - (sec - 1.6) * 28) + (Math.random() - 0.5) * 18;
           } else {
             cad = 94 + Math.sin(sec * 0.3) * 3;
             var fSim5 = cad * 116;
@@ -685,16 +663,16 @@
           }
         } else if (state.perfActive && state.perfPhase === 'ARMED') {
           var waitS = (Date.now() - (state.perfArmedSinceMs || Date.now())) / 1000;
-          if (waitS < 2.5) {
-            cad = 76;
-            w = 85 + Math.random() * 14;
+          if (waitS < 2.4) {
+            cad = 75;
+            w = 88 + Math.random() * 12;
           } else {
-            cad = 112;
-            w = 460 + Math.random() * 60;
+            cad = 110;
+            w = 480 + Math.random() * 50;
           }
         } else {
           cad = 75;
-          w = 82 + Math.random() * 14;
+          w = 85 + Math.random() * 12;
         }
       } else {
         // FREE / OPEN mode simulator (Gear 12 ~ F/Cad = 116)

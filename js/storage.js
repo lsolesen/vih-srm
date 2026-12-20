@@ -29,14 +29,18 @@
       if (saved.theme) document.documentElement.setAttribute('data-theme', saved.theme);
       if (saved.skin) document.documentElement.setAttribute('data-skin', saved.skin);
       if (saved.brandName && el('brandNameInput')) el('brandNameInput').value = saved.brandName;
-      if (saved.perfLoadMode && el('perfLoadMode')) el('perfLoadMode').value = saved.perfLoadMode;
-      if (saved.perfBrakeVal && el('perfBrakeVal')) el('perfBrakeVal').value = saved.perfBrakeVal;
-      if (saved.perf6sBrakeVal !== undefined && el('perf6sBrakeVal')) el('perf6sBrakeVal').value = saved.perf6sBrakeVal;
+      if (saved.perfBrakeValV19 && el('perfBrakeVal')) el('perfBrakeVal').value = saved.perfBrakeValV19;
+      if (saved.perf6sBrakeValV19 !== undefined && el('perf6sBrakeVal')) el('perf6sBrakeVal').value = saved.perf6sBrakeValV19;
       if (saved.perfAlloutBrakeVal && el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = saved.perfAlloutBrakeVal;
-      if (saved.perfStartMode && el('perfStartMode')) el('perfStartMode').value = saved.perfStartMode;
+      if (saved.p6StartMode && el('p6StartMode')) el('p6StartMode').value = saved.p6StartMode;
+      if (saved.wgStartMode && el('wgStartMode')) el('wgStartMode').value = saved.wgStartMode;
+      if (saved.aoStartMode && el('aoStartMode')) el('aoStartMode').value = saved.aoStartMode;
       if (saved.perfTargetRepsV18 && el('perfTargetReps')) el('perfTargetReps').value = saved.perfTargetRepsV18;
+      if (saved.wgTargetReps && el('wgTargetReps')) el('wgTargetReps').value = saved.wgTargetReps;
       if (saved.perfRestSec !== undefined && el('perfRestSec')) el('perfRestSec').value = saved.perfRestSec;
-      if (saved.perfTriggerW && el('perfTriggerW')) el('perfTriggerW').value = saved.perfTriggerW;
+      if (saved.perfTriggerWV19 && el('perfTriggerW')) el('perfTriggerW').value = saved.perfTriggerWV19;
+      if (saved.wgTriggerW && el('wgTriggerW')) el('wgTriggerW').value = saved.wgTriggerW;
+      if (saved.wgEasyRollIn !== undefined && el('wgEasyRollIn')) el('wgEasyRollIn').checked = Boolean(saved.wgEasyRollIn);
       if (saved.freeBrake !== undefined && el('freeBrakeSlider')) el('freeBrakeSlider').value = saved.freeBrake;
       if (saved.soundEnabled !== undefined) {
         window.SRM.audio.setEnabled(saved.soundEnabled);
@@ -62,14 +66,18 @@
         theme: document.documentElement.getAttribute('data-theme') || 'dark',
         skin: document.documentElement.getAttribute('data-skin') || 'lab',
         brandName: el('brandNameInput') ? el('brandNameInput').value.trim() : 'SRM Lab',
-        perfLoadMode: el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO',
-        perfBrakeVal: el('perfBrakeVal') ? el('perfBrakeVal').value : '2850',
-        perf6sBrakeVal: el('perf6sBrakeVal') ? el('perf6sBrakeVal').value : '1300',
+        perfBrakeValV19: el('perfBrakeVal') ? el('perfBrakeVal').value : '3150',
+        perf6sBrakeValV19: el('perf6sBrakeVal') ? el('perf6sBrakeVal').value : '2500',
         perfAlloutBrakeVal: el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : '2350',
-        perfStartMode: el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT',
+        p6StartMode: el('p6StartMode') ? el('p6StartMode').value : 'AUTO_DETECT',
+        wgStartMode: el('wgStartMode') ? el('wgStartMode').value : 'AUTO_DETECT',
+        aoStartMode: el('aoStartMode') ? el('aoStartMode').value : 'COUNTDOWN_3S',
         perfTargetRepsV18: el('perfTargetReps') ? el('perfTargetReps').value : '2',
+        wgTargetReps: el('wgTargetReps') ? el('wgTargetReps').value : '1',
         perfRestSec: el('perfRestSec') ? el('perfRestSec').value : '90',
-        perfTriggerW: el('perfTriggerW') ? el('perfTriggerW').value : '220',
+        perfTriggerWV19: el('perfTriggerW') ? el('perfTriggerW').value : '260',
+        wgTriggerW: el('wgTriggerW') ? el('wgTriggerW').value : '260',
+        wgEasyRollIn: el('wgEasyRollIn') ? el('wgEasyRollIn').checked : true,
         freeBrake: el('freeBrakeSlider') ? el('freeBrakeSlider').value : '1850',
         soundEnabled: window.SRM.audio.isEnabled()
       }));

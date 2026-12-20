@@ -341,6 +341,62 @@
       res.estVo2MaxMlKg = Number(((estVo2L * 1000) / weight).toFixed(1));
     }
 
+    if ((type === 'WINGATE_30' || type === 'PEAK_6S') && nCore > 1) {
+      var profSamples = coreSamples;
+      var bestStgVal = -1;
+      var stGroups = {};
+      var stKeys = [];
+      for (var gi = 0; gi < nCore; gi++) {
+        var sk = String(coreSamples[gi].stage || '1');
+        if (!stGroups[sk]) { stGroups[sk] = []; stKeys.push(sk); }
+        stGroups[sk].push(coreSamples[gi]);
+      }
+      if (stKeys.length > 1) {
+        for (var gk = 0; gk < stKeys.length; gk++) {
+          var arrG = stGroups[stKeys[gk]];
+          var pkG = maxInList(arrG, function (x) { return Number(x.watts) || 0; });
+          if (pkG > bestStgVal && arrG.length >= 3) {
+            bestStgVal = pkG;
+            profSamples = arrG;
+          }
+        }
+      }
+      var profT0 = Number(profSamples[0].timestamp_ms) || 0;
+      var binSec = type === 'WINGATE_30' ? 5 : 1;
+      var numBins = 6;
+      var bins = [];
+      for (var b = 0; b < numBins; b++) {
+        var bStart = b * binSec;
+        var bEnd = (b + 1) * binSec;
+        var bW = 0, bCad = 0, bCnt = 0, bMaxW = 0;
+        for (var pi = 0; pi < profSamples.length; pi++) {
+          var ps = profSamples[pi];
+          var relS = profT0 > 0 ? ((Number(ps.timestamp_ms) - profT0) / 1000) : (Number(ps.step_elapsed_s) || 0);
+          if (relS >= bStart - 0.04 && (relS < bEnd || (b === numBins - 1 && relS <= bEnd + 0.6))) {
+            var pw = Math.max(0, Number(ps.watts) || 0);
+            var pc = Math.max(0, Number(ps.cadence_est) || 0);
+            bW += pw;
+            bCad += pc;
+            bCnt++;
+            if (pw > bMaxW) bMaxW = pw;
+          }
+        }
+        if (bCnt > 0) {
+          var meanBinW = Math.round(bW / bCnt);
+          bins.push({
+            label: bStart + '–' + bEnd + 's',
+            startS: bStart,
+            endS: bEnd,
+            avgW: meanBinW,
+            wkg: Number((meanBinW / weight).toFixed(2)),
+            maxW: Math.round(bMaxW),
+            avgCad: Math.round(bCad / bCnt)
+          });
+        }
+      }
+      res.timeBins = bins;
+    }
+
     if (type === 'WINGATE_30' && nCore > 1) {
       var peak5 = Math.round(computeRollingWindow(coreSamples, 5.0, false, 0, corePre)) || res.peakWatts;
       var corePeakIdx = 0;
@@ -350,9 +406,22 @@
       var totalSpan = corePre.t[nCore - 1] - corePre.t[0];
       var searchAfterSec = Math.max(corePre.t[corePeakIdx] + 3.0, corePre.t[0] + totalSpan * 0.4);
       var min5 = computeRollingWindow(coreSamples, 5.0, true, searchAfterSec, corePre);
+      if (res.timeBins && res.timeBins.length >= 4) {
+        var maxBinW = maxInList(res.timeBins, function (b) { return b.avgW; });
+        var minBinW = res.timeBins[res.timeBins.length - 1].avgW;
+        for (var mb = Math.floor(res.timeBins.length / 2); mb < res.timeBins.length; mb++) {
+          if (res.timeBins[mb].avgW > 0 && res.timeBins[mb].avgW < minBinW) minBinW = res.timeBins[mb].avgW;
+        }
+        if (maxBinW > peak5) peak5 = maxBinW;
+        if (!(min5 > 0) || min5 > peak5) min5 = minBinW;
+      }
       if (!(min5 > 0) || min5 > peak5) min5 = peak5;
       res.wingatePeak5s = Math.round(peak5);
       res.wingateMin5s = Math.round(min5);
+      res.powerDropW = Math.max(0, Math.round(peak5 - min5));
+      res.powerDropWkg = Number((res.powerDropW / weight).toFixed(2));
+      var dropSpanS = Math.max(5, (totalSpan || 30) - Math.min(8, res.timeToPeakS || 2));
+      res.fatigueRateWs = Number((res.powerDropW / dropSpanS).toFixed(1));
       res.fatigueIndexPct = peak5 > 0 ? Number((((peak5 - min5) / peak5) * 100).toFixed(1)) : 0;
     }
 
@@ -391,7 +460,28 @@
     return res;
   }
 
-  function renderStagesTableHtml(stages) {
+  function renderStagesTableHtml(stages, summary) {
+    if (summary && summary.testType === 'WINGATE_30' && summary.timeBins && summary.timeBins.length >= 2 && (!stages || stages.length < 2)) {
+      var refPeak = summary.wingatePeak5s || summary.peakWatts || 1;
+      var wHtml = '<div style="margin-top:0.65rem; overflow-x:auto;">' +
+        '<table style="font-size:0.81rem;"><thead><tr>' +
+        '<th>5s Interval</th><th>Gns. Effekt</th><th>Relativ</th><th>Maks i 5s</th><th>Kadence</th><th>% af Peak (5s)</th>' +
+        '</tr></thead><tbody>';
+      for (var wb = 0; wb < summary.timeBins.length; wb++) {
+        var bin = summary.timeBins[wb];
+        var pct = Math.min(100, Math.round((bin.avgW / refPeak) * 100));
+        wHtml += '<tr>' +
+          '<td><strong>' + escapeHtml(bin.label) + '</strong></td>' +
+          '<td><strong style="color:var(--watt);">' + bin.avgW + ' W</strong></td>' +
+          '<td>' + bin.wkg + ' W/kg</td>' +
+          '<td>' + bin.maxW + ' W</td>' +
+          '<td>' + bin.avgCad + ' RPM</td>' +
+          '<td>' + pct + ' %</td>' +
+          '</tr>';
+      }
+      wHtml += '</tbody></table></div>';
+      return wHtml;
+    }
     if (!stages || stages.length < 2) return '';
     var isPerfSeries = stages[0] && stages[0].mode === 'PERF';
     if (isPerfSeries) {
@@ -449,12 +539,13 @@
       items.push({ k: 'Est. VO2max (MAP)', v: summary.estVo2MaxMlKg + ' mL/kg/min' });
       items.push({ k: 'Peak Watt', v: summary.peakWatts + ' W' });
     } else if (summary.testType === 'WINGATE_30') {
-      items.push({ k: 'Peak Power (1s / 5s)', v: summary.peakWatts + ' / ' + summary.wingatePeak5s + ' W' });
-      items.push({ k: 'Peak W/kg', v: summary.peakWkg + ' W/kg' });
-      items.push({ k: 'Mean Power (30s)', v: summary.meanWatts + ' W (' + summary.meanWkg + ' W/kg)' });
-      items.push({ k: 'Min Power (5s)', v: summary.wingateMin5s + ' W' });
-      items.push({ k: 'Fatigue Index', v: summary.fatigueIndexPct + ' %' });
-      items.push({ k: 'Tid til Peak / Arbejde', v: summary.timeToPeakS + ' s / ' + summary.totalKj + ' kJ' });
+      var dropTxt = summary.powerDropW !== undefined ? (' (−' + summary.powerDropW + ' W)') : '';
+      items.push({ k: 'Peak Power (Max / 5s)', v: summary.peakWatts + ' / ' + summary.wingatePeak5s + ' W' });
+      items.push({ k: 'Peak Relativ', v: summary.peakWkg + ' W/kg' });
+      items.push({ k: '30s Mean Power', v: summary.meanWatts + ' W (' + summary.meanWkg + ' W/kg)' });
+      items.push({ k: 'Min Power (Sidste 5s)', v: summary.wingateMin5s + ' W' });
+      items.push({ k: 'Fatigue Index', v: summary.fatigueIndexPct + ' %' + dropTxt });
+      items.push({ k: 'Udmattelse / Arbejde', v: (summary.fatigueRateWs ? ('−' + summary.fatigueRateWs + ' W/s • ') : '') + summary.totalKj + ' kJ' });
     } else if (summary.testType === 'PEAK_6S') {
       var mean6W = summary.best6sW > 0 ? summary.best6sW : summary.meanWatts;
       var mean6Wkg = Number((mean6W / (summary.athleteWeight || 75)).toFixed(2));

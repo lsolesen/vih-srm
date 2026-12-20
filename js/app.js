@@ -68,6 +68,10 @@
     lowCadenceSec: 0,
     stepTimer: null,
 
+    perfSubTab: '6S',
+    perfActiveBrake: 2500,
+    perfEasyRollIn: true,
+    perfStartModeActive: 'AUTO_DETECT',
     perfActive: false,
     perfPhase: 'IDLE', // IDLE | COUNTDOWN | ARMED | SPRINTING | REST_COOLDOWN
     perfLeadInLeft: 0,
@@ -176,6 +180,9 @@
     if (el('mCadSub') && !state.workoutActive) {
       el('mCadSub').classList.remove('has-target-rpm');
     }
+    if (el('mTime') && !state.perfActive) {
+      el('mTime').classList.remove('is-word');
+    }
 
     if (state.workoutActive && state.loadedWorkout) {
       var curBlk = state.loadedWorkout.blocks[state.workoutBlockIdx];
@@ -206,38 +213,44 @@
           el('stepCadencePill').style.display = 'none';
         }
       }
+      if (el('mTime')) el('mTime').classList.remove('is-word');
     } else if (state.perfActive) {
+      var timeIsWord = false;
+      var shortType = state.currentTestType === 'ALLOUT_5M'
+        ? '5m All-Out'
+        : (state.currentTestType === 'WINGATE_30' ? '30s Wingate' : '6s Peak');
       var repTag = state.perfTargetReps > 1 ? (' (' + state.perfCurrentRep + '/' + state.perfTargetReps + ')') : '';
       if (state.perfPhase === 'COUNTDOWN') {
-        el('mTimeLabel').textContent = 'Nedtælling' + repTag;
+        el('mTimeLabel').textContent = shortType + repTag;
         el('mTime').textContent = '00:0' + Math.max(1, state.perfLeadInLeft);
-        el('mTimeSub').textContent = 'ACCELERÉR VED GO!';
+        el('mTimeSub').textContent = 'Gør klar – GO om ' + Math.max(1, state.perfLeadInLeft) + 's!';
       } else if (state.perfPhase === 'ARMED') {
-        el('mTimeLabel').textContent = 'KLAR' + repTag;
-        el('mTime').textContent = 'TRÆD AN';
-        el('mTimeSub').textContent = 'Starter > ' + state.perfTriggerW + ' W (1.2s pre-buffer)';
+        el('mTimeLabel').textContent = shortType + repTag;
+        el('mTime').textContent = 'KLAR';
+        timeIsWord = true;
+        el('mTimeSub').textContent = 'Træd an (> ' + state.perfTriggerW + ' W)';
       } else if (state.perfPhase === 'REST_COOLDOWN') {
         var restLeftS = Math.max(0, Math.ceil(((state.perfRestEndMs || 0) - Date.now()) / 1000));
-        var lastPk = state.perfRepPeaks.length ? ('Peak: ' + state.perfRepPeaks[state.perfRepPeaks.length - 1] + ' W • ') : '';
-        el('mTimeLabel').textContent = 'Hvilepause' + repTag;
+        var lastPk = state.perfRepPeaks.length ? ('Peak ' + state.perfRepPeaks[state.perfRepPeaks.length - 1] + 'W • ') : '';
+        el('mTimeLabel').textContent = 'Pause' + repTag;
         if (restLeftS > 0) {
           el('mTime').textContent = formatTime(restLeftS);
-          el('mTimeSub').textContent = lastPk + (restLeftS <= 5 ? 'Bremse sat – gør klar!' : 'Rul let i pausen');
+          el('mTimeSub').textContent = lastPk + (restLeftS <= 5 ? 'Gør klar til næste!' : 'Rul let i pausen');
         } else {
-          el('mTime').textContent = 'RUL NED';
-          el('mTimeSub').textContent = lastPk + 'Sænk under ' + Math.round(state.perfTriggerW * 0.68) + ' W';
+          el('mTime').textContent = 'PAUSE';
+          timeIsWord = true;
+          el('mTimeSub').textContent = lastPk + 'Sænk < ' + Math.round(state.perfTriggerW * 0.68) + ' W';
         }
       } else {
         var leftMs = Math.max(0, state.perfDurationS * 1000 - state.perfElapsedMs);
         var leftDisp = state.perfDurationS <= 35
           ? ((leftMs / 1000).toFixed(1) + 's')
           : formatTime(Math.ceil(leftMs / 1000));
-        el('mTimeLabel').textContent = (state.currentTestType === 'ALLOUT_5M'
-          ? '5-min All-Out'
-          : (state.currentTestType === 'WINGATE_30' ? 'Wingate' : '6s Sprint')) + repTag;
+        el('mTimeLabel').textContent = shortType + repTag;
         el('mTime').textContent = leftDisp;
         el('mTimeSub').textContent = 'Kørt: ' + (state.perfElapsedMs / 1000).toFixed(1) + 's / ' + state.perfDurationS + 's';
       }
+      if (el('mTime')) el('mTime').classList.toggle('is-word', timeIsWord);
     } else if (state.stepActive) {
       var durS = Math.max(5, Number(el('stepDur').value) || 180);
       var maxStages = Math.max(2, Number(el('stepCount').value) || 7);
@@ -569,6 +582,7 @@
     if (el('liveResultBanner')) el('liveResultBanner').style.display = 'none';
     if (el('liveResultGrid')) el('liveResultGrid').innerHTML = '';
     if (el('liveResultStages')) el('liveResultStages').innerHTML = '';
+    if (el('liveWingateWrap')) el('liveWingateWrap').style.display = 'none';
     if (resetGraph) {
       state.graphData = [];
       window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
@@ -685,13 +699,28 @@
     return null;
   }
 
+  var lastCompletedLiveRecord = null;
+
   function showLiveSummaryBanner(record) {
     if (!record || !record.summary) return;
+    lastCompletedLiveRecord = record;
     el('liveResultBanner').style.display = 'block';
     el('liveResultTitle').textContent = 'Færdig: ' + record.name;
     el('liveResultGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(record.summary);
+    if (el('liveWingateWrap') && el('liveWingateCanvas')) {
+      var showWg = (record.testType === 'WINGATE_30' || record.testType === 'PEAK_6S');
+      el('liveWingateWrap').style.display = showWg ? 'block' : 'none';
+      if (showWg) {
+        if (el('liveWingateTitle')) {
+          el('liveWingateTitle').textContent = record.testType === 'WINGATE_30'
+            ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
+            : '6s Peak Power – Højopløst Sprint- & Kadenceprofil';
+        }
+        window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), record, false);
+      }
+    }
     if (el('liveResultStages')) {
-      el('liveResultStages').innerHTML = window.SRM.metrics.renderStagesTableHtml(record.summary.stages);
+      el('liveResultStages').innerHTML = window.SRM.metrics.renderStagesTableHtml(record.summary.stages, record.summary);
     }
   }
 
@@ -1095,6 +1124,9 @@
     if (state.mode === 'FREE') {
       updateFreePowerPreviewText();
     }
+    if (state.mode === 'PERF') {
+      updatePerfControlsUI();
+    }
   }
 
   function updateFreePowerPreviewText() {
@@ -1122,54 +1154,124 @@
     }
   }
 
+  function selectPerfSubTab(sub) {
+    state.perfSubTab = sub;
+    if (el('subTab6s')) el('subTab6s').classList.toggle('active', sub === '6S');
+    if (el('subTabWingate')) el('subTabWingate').classList.toggle('active', sub === 'WINGATE');
+    if (el('subTab5m')) el('subTab5m').classList.toggle('active', sub === '5M');
+
+    if (el('subPanel6s')) el('subPanel6s').style.display = sub === '6S' ? 'block' : 'none';
+    if (el('subPanelWingate')) el('subPanelWingate').style.display = sub === 'WINGATE' ? 'block' : 'none';
+    if (el('subPanel5m')) el('subPanel5m').style.display = sub === '5M' ? 'block' : 'none';
+
+    if (!state.perfActive) {
+      var previewType = sub === 'WINGATE' ? 'WINGATE_30' : (sub === '5M' ? 'ALLOUT_5M' : 'PEAK_6S');
+      state.perfActiveBrake = getEffectivePerfBrakeForType(previewType);
+      state.modeChanged = true;
+    }
+    updatePerfControlsUI();
+  }
+
   function getEffectivePerfBrakeForType(type) {
-    var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
-    if (loadSel === 'FREE') return 0;
-    if (loadSel === 'TORQUE') return Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
-    if (type === 'WINGATE_30') return Math.max(0, Math.min(4095, Number(el('perfBrakeVal').value) || 2850));
-    if (type === 'ALLOUT_5M') return Math.max(0, Math.min(4095, Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350));
-    var b6 = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 1300;
-    return Math.max(0, Math.min(4095, isNaN(b6) ? 1300 : b6));
+    if (type === 'WINGATE_30') {
+      return Math.max(0, Math.min(4095, Math.round(Number(el('perfBrakeVal') ? el('perfBrakeVal').value : 3150) || 3150)));
+    }
+    if (type === 'ALLOUT_5M') {
+      return Math.max(0, Math.min(4095, Math.round(Number(el('perfAlloutBrakeVal') ? el('perfAlloutBrakeVal').value : 2350) || 2350)));
+    }
+    var raw6 = el('perf6sBrakeVal') ? Number(el('perf6sBrakeVal').value) : 2500;
+    return Math.max(0, Math.min(4095, Math.round(isNaN(raw6) ? 2500 : raw6)));
+  }
+
+  function syncPresetHighlight(selector, curVal) {
+    var list = document.querySelectorAll(selector);
+    for (var i = 0; i < list.length; i++) {
+      list[i].classList.toggle('active', Number(list[i].getAttribute('data-val')) === curVal);
+    }
   }
 
   function updatePerfControlsUI() {
-    var loadSel = el('perfLoadMode') ? el('perfLoadMode').value : 'AUTO';
-    if (el('perfBrakeWrap')) {
-      el('perfBrakeWrap').style.opacity = (loadSel === 'FREE') ? '0.4' : '1';
+    var ratio = state.flyPerCadRatio || 116.0;
+    var gEst = estimateRohloffGear(ratio) || 12;
+
+    var b6 = getEffectivePerfBrakeForType('PEAK_6S');
+    var reps6 = Math.max(1, Math.min(20, Math.round(Number(el('perfTargetReps') ? el('perfTargetReps').value : 2) || 2)));
+    syncPresetHighlight('.p6Preset', b6);
+    if (el('p6PowerPreview')) {
+      var w6_125 = predictSteadyWatts(b6, 125, ratio);
+      el('p6PowerPreview').textContent = b6 > 0
+        ? ('Gear ~' + gEst + ': ~' + w6_125 + ' W magnet-modstand @ 125 RPM + svinghjulsinerti')
+        : 'Kun svinghjulets accelerations-inerti (bremse = 0)';
     }
-    if (el('perf6sBrakeRow')) {
-      el('perf6sBrakeRow').style.opacity = (loadSel === 'AUTO') ? '1' : '0.4';
+    if (el('p6TriggerWrap') && el('p6StartMode')) {
+      el('p6TriggerWrap').style.display = el('p6StartMode').value === 'AUTO_DETECT' ? 'flex' : 'none';
     }
-    if (el('perf5mBrakeRow')) {
-      el('perf5mBrakeRow').style.opacity = (loadSel === 'AUTO') ? '1' : '0.4';
+    if (el('start6sBtn') && !state.perfActive) {
+      el('start6sBtn').innerHTML = '&#9889; Klargør 6 sek Peak Test (' + reps6 + (reps6 === 1 ? ' sprint)' : ' sprinter)');
     }
-    var startSel = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
-    if (el('perfTriggerWrap')) {
-      el('perfTriggerWrap').style.display = (startSel === 'AUTO_DETECT') ? 'inline-flex' : 'none';
+
+    var bWg = getEffectivePerfBrakeForType('WINGATE_30');
+    var repsWg = Math.max(1, Math.min(10, Math.round(Number(el('wgTargetReps') ? el('wgTargetReps').value : 1) || 1)));
+    syncPresetHighlight('.wgPreset', bWg);
+    if (el('wgPowerPreview')) {
+      var wWg125 = predictSteadyWatts(bWg, 125, ratio);
+      var wWg90 = predictSteadyWatts(bWg, 90, ratio);
+      el('wgPowerPreview').textContent = 'Gear ~' + gEst + ': ~' + wWg125 + ' W @ 125 RPM (start) → ~' + wWg90 + ' W @ 90 RPM (slut)';
     }
+    if (el('wgTriggerWrap') && el('wgStartMode')) {
+      el('wgTriggerWrap').style.display = el('wgStartMode').value === 'AUTO_DETECT' ? 'flex' : 'none';
+    }
+    if (el('startWingateBtn') && !state.perfActive) {
+      el('startWingateBtn').innerHTML = '&#128293; Klargør 30 sek Wingate (' + (repsWg === 1 ? '1 test' : (repsWg + ' tests')) + ')';
+    }
+
+    var bAo = getEffectivePerfBrakeForType('ALLOUT_5M');
+    syncPresetHighlight('.aoPreset', bAo);
+    if (el('aoPowerPreview')) {
+      var wAo85 = predictSteadyWatts(bAo, 85, ratio);
+      var wAo92 = predictSteadyWatts(bAo, 92, ratio);
+      var wAo100 = predictSteadyWatts(bAo, 100, ratio);
+      el('aoPowerPreview').textContent = 'Gear ~' + gEst + ' steady: ~' + wAo85 + ' W (85 RPM) • ~' + wAo92 + ' W (92 RPM) • ~' + wAo100 + ' W (100 RPM)';
+    }
+
+    if (!state.perfActive && state.mode === 'PERF') {
+      var curSubType = state.perfSubTab === 'WINGATE' ? 'WINGATE_30' : (state.perfSubTab === '5M' ? 'ALLOUT_5M' : 'PEAK_6S');
+      state.perfActiveBrake = getEffectivePerfBrakeForType(curSubType);
+      state.modeChanged = true;
+    }
+  }
+
+  function calcRecommended6sBrake() {
+    var weightKg = Math.max(35, Math.min(160, Number(el('athleteWeight').value) || 75));
+    var recB = Math.round((1300 + weightKg * 16.5) / 50) * 50;
+    recB = Math.max(1600, Math.min(3800, recB));
+    if (el('perf6sBrakeVal')) el('perf6sBrakeVal').value = recB;
+    updatePerfControlsUI();
+    window.SRM.storage.saveSettings();
+    updatePerfStatusText('6s Sprint-bremse sat til ' + recB + ' (ud fra ' + weightKg + ' kg vægt, så du undgår at spinne ud ved 4–6 sek).', '#d8b4fe');
   }
 
   function calcRecommendedWingateBrake() {
     var weightKg = Math.max(35, Math.min(160, Number(el('athleteWeight').value) || 75));
-    var recB = Math.round((1450 + weightKg * 19) / 25) * 25;
-    recB = Math.max(1800, Math.min(3950, recB));
+    var recB = Math.round((1650 + weightKg * 20) / 50) * 50;
+    recB = Math.max(2000, Math.min(3950, recB));
     if (el('perfBrakeVal')) el('perfBrakeVal').value = recB;
-    state.modeChanged = true;
+    updatePerfControlsUI();
     window.SRM.storage.saveSettings();
-    updatePerfStatusText('Wingate-bremse sat til ' + recB + ' (ud fra ' + weightKg + ' kg ryttervægt).', '#fbbf24');
+    updatePerfStatusText('Wingate-bremse sat til ' + recB + ' (ud fra ' + weightKg + ' kg ryttervægt ~0.075 kp/kg).', '#fbbf24');
   }
 
   function calcRecommendedAlloutBrake() {
     var ftpW = Math.max(100, Math.min(600, Number(el('ftpInput') ? el('ftpInput').value : 250) || 250));
-    var target5mW = Math.round(ftpW * 1.18); // Typisk 5-min VO2max / MAP ≈ 115-120% af FTP
-    var ratio = state.flyPerCadRatio || 116.0; // Bruger målt aktivt gear (eller Gear 12 standard)
+    var target5mW = Math.round(ftpW * 1.18);
+    var ratio = state.flyPerCadRatio || 116.0;
     var gEst = estimateRohloffGear(ratio) || 12;
     var recB = solveBrakeForTargetWatts(target5mW, 92, ratio);
     if (el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = recB;
-    state.modeChanged = true;
+    updatePerfControlsUI();
     window.SRM.storage.saveSettings();
     updatePerfStatusText(
-      '5-min All-Out bremse sat til ' + recB + ' (~' + target5mW + ' W ved 92 RPM i gear ~' + gEst + ' – skift frit Rohloff-gear under testen!).',
+      '5-min All-Out bremse sat til ' + recB + ' (~' + target5mW + ' W ved 92 RPM i gear ~' + gEst + ' – skift frit Rohloff-gear undervejs!).',
       '#38bdf8'
     );
   }
@@ -1195,6 +1297,14 @@
     el('perfSeriesStatus').style.color = color || 'var(--muted)';
   }
 
+  function formatPerfRunLabel() {
+    if (state.perfTargetReps > 1) {
+      var unit = state.currentTestType === 'WINGATE_30' ? 'Wingate' : '6s Sprint';
+      return unit + ' ' + state.perfCurrentRep + ' af ' + state.perfTargetReps;
+    }
+    return state.perfTitlePrefix;
+  }
+
   function triggerPerfSprintNow() {
     if (!state.perfActive || state.perfPhase === 'SPRINTING') return;
     var now = Date.now();
@@ -1204,8 +1314,11 @@
     state.perfElapsedMs = 0;
     state.perfLastBeepSec = 0;
     state.perfCurRepPeak = state.wattsRaw || 0;
+    state.modeChanged = true;
 
-    // Start optagelsen ved 1. sprint hvis den ikke allerede kører
+    state.brakeLevel = state.perfActiveBrake;
+    el('mBrake').textContent = state.perfActiveBrake;
+
     if (!state.recording) {
       var seriesTitle = state.perfTargetReps > 1
         ? (state.perfTargetReps + 'x ' + state.perfTitlePrefix)
@@ -1214,8 +1327,10 @@
     }
 
     state.perfRepStartSampleIdx = state.samples.length;
+    var mkPrefix = state.currentTestType === 'WINGATE_30'
+      ? (state.perfTargetReps > 1 ? ('Wingate' + state.perfCurrentRep) : 'Wingate')
+      : (state.currentTestType === 'ALLOUT_5M' ? 'AllOut5m' : ('Sprint' + state.perfCurrentRep));
 
-    // Inkludér op til 1.2 sek pre-buffer lige før antrittet, så hele kraftopbygningen og Time-to-Peak er med!
     if (state.perfPreBuffer && state.perfPreBuffer.length > 0) {
       var cutoff = now - 1200;
       var addedFirst = false;
@@ -1227,7 +1342,7 @@
           copyS.elapsed_s = ((copyS.timestamp_ms - state.recStartTime) / 1000).toFixed(2);
           copyS.step_elapsed_s = Number(((copyS.timestamp_ms - now) / 1000).toFixed(2));
           if (!addedFirst) {
-            copyS.marker = 'Sprint' + state.perfCurrentRep + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
+            copyS.marker = mkPrefix + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
             addedFirst = true;
           }
           state.samples.push(copyS);
@@ -1235,14 +1350,14 @@
       }
       el('sampleCount').textContent = state.samples.length;
     } else {
-      state._pendingMarkerLabel = 'Sprint' + state.perfCurrentRep + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
+      state._pendingMarkerLabel = mkPrefix + '@' + Math.max(0, (now - state.recStartTime) / 1000).toFixed(1) + 's';
     }
     state.perfPreBuffer = [];
 
-    var shortMk = 'S' + state.perfCurrentRep;
+    var shortMk = state.currentTestType === 'WINGATE_30' ? ('W' + state.perfCurrentRep) : ('S' + state.perfCurrentRep);
     state.markers.push({
       elapsed_s: Math.max(0, (now - state.recStartTime) / 1000).toFixed(1),
-      label: 'Sprint' + state.perfCurrentRep,
+      label: mkPrefix,
       watts: state.wattsRaw,
       stage: state.perfCurrentRep
     });
@@ -1251,19 +1366,19 @@
 
     playBeep(1200, 280, 'square');
     setPerfButtonsDisabled(true);
-    var repInfo = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + ' af ' + state.perfTargetReps) : state.perfTitlePrefix;
-    updatePerfStatusText('⚡ ' + repInfo + ' IGANG – GIV ALT! (' + state.perfDurationS + ' sek)', '#4ade80');
+    updatePerfStatusText('⚡ ' + formatPerfRunLabel() + ' IGANG – GIV ALT! (' + state.perfDurationS + ' sek • Bremse ' + state.perfActiveBrake + ')', '#4ade80');
     refreshTimeCard();
   }
 
   function checkPerfAutoTrigger(wattsFloat, cadFloat, nowMs) {
     if (state.perfPhase !== 'ARMED') return;
-    var trigW = state.perfTriggerW || 220;
-    // Beregn kort baseline fra de ældste punkter i preBuffer (>450ms gamle) for også at fange eksplosivt antrit fra lav watt
+    if (nowMs - state.perfArmedSinceMs < 750) return;
+
+    var trigW = state.perfTriggerW || 260;
     var baseW = 0, baseCad = 0, bCnt = 0;
     for (var i = 0; i < state.perfPreBuffer.length; i++) {
       var s = state.perfPreBuffer[i];
-      if (nowMs - s.timestamp_ms >= 450) {
+      if (nowMs - s.timestamp_ms >= 400) {
         baseW += Number(s.watts) || 0;
         baseCad += Number(s.cadence_est) || 0;
         bCnt++;
@@ -1272,11 +1387,11 @@
     var avgBaseW = bCnt > 0 ? (baseW / bCnt) : wattsFloat;
     var avgBaseCad = bCnt > 0 ? (baseCad / bCnt) : cadFloat;
 
-    var hitAbsolute = wattsFloat >= trigW;
-    var hitExplosiveJump = (bCnt >= 3) && (wattsFloat >= Math.max(150, trigW * 0.75)) &&
-      ((wattsFloat - avgBaseW) >= 115) && ((cadFloat - avgBaseCad) >= 8);
+    var hitThresholdWithSurge = (wattsFloat >= trigW) && (bCnt < 2 || (wattsFloat - avgBaseW) >= 65 || wattsFloat >= trigW * 1.25);
+    var hitExplosiveJump = (bCnt >= 3) && (wattsFloat >= Math.max(175, trigW * 0.78)) &&
+      ((wattsFloat - avgBaseW) >= 120) && ((cadFloat - avgBaseCad) >= 8);
 
-    if (hitAbsolute || hitExplosiveJump) {
+    if (hitThresholdWithSurge || hitExplosiveJump) {
       triggerPerfSprintNow();
     }
   }
@@ -1288,17 +1403,18 @@
     state.perfPreBuffer = [];
     state.perfElapsedMs = 0;
     state.modeChanged = true;
-    var targetBrk = getEffectivePerfBrakeForType(state.currentTestType);
-    state.brakeLevel = targetBrk;
-    el('mBrake').textContent = targetBrk;
+
+    var shownBrake = (state.perfEasyRollIn && state.perfActiveBrake > 1150) ? 1150 : state.perfActiveBrake;
+    state.brakeLevel = shownBrake;
+    el('mBrake').textContent = shownBrake;
+
     playBeep(880, 150, 'sine');
     setPerfButtonsDisabled(true);
-    var repLbl = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + '/' + state.perfTargetReps) : state.perfTitlePrefix;
-    var brkTxt = targetBrk > 0 ? (' • Bremse ' + targetBrk) : ' • Fri bremse (0)';
-    var gearHint = state.currentTestType === 'ALLOUT_5M'
-      ? ' – styr kadence og Rohloff-gear frit under hele 5-min testen!'
-      : (' – rul roligt og træd maks an når du er klar (> ' + state.perfTriggerW + ' W)!');
-    updatePerfStatusText('🟢 KLAR til ' + repLbl + brkTxt + gearHint, '#4ade80');
+    var runLbl = formatPerfRunLabel();
+    var brkInfo = (state.perfEasyRollIn && state.perfActiveBrake > 1150)
+      ? (' • Let indrulning (låser bremse ' + state.perfActiveBrake + ' ved antrit)')
+      : (' • Bremse ' + state.perfActiveBrake);
+    updatePerfStatusText('🟢 KLAR til ' + runLbl + brkInfo + ' – træd maks an når du er klar (> ' + state.perfTriggerW + ' W)!', '#4ade80');
     refreshTimeCard();
   }
 
@@ -1310,8 +1426,7 @@
     state.modeChanged = true;
     playBeep(700, 130, 'sine');
     setPerfButtonsDisabled(true);
-    var repLbl = state.perfTargetReps > 1 ? ('Sprint ' + state.perfCurrentRep + '/' + state.perfTargetReps) : state.perfTitlePrefix;
-    updatePerfStatusText('⏳ Nedtælling til ' + repLbl + ': 3...', '#fbbf24');
+    updatePerfStatusText('⏳ Nedtælling til ' + formatPerfRunLabel() + ': 3...', '#fbbf24');
     refreshTimeCard();
   }
 
@@ -1320,20 +1435,45 @@
     if (state.stepActive) stopStepTest(false, false);
     if (state.perfActive) abortPerfProtocol(false);
 
-    state.currentTestType = type;
-    applyMode('PERF');
-    state.modeChanged = true;
+    var reps = 1;
+    var restSec = 90;
+    var trigW = 260;
+    var startMode = 'AUTO_DETECT';
+    var easyRollIn = true;
+
+    if (type === 'PEAK_6S') {
+      selectPerfSubTab('6S');
+      reps = Math.max(1, Math.min(20, Math.round(Number(el('perfTargetReps').value) || 2)));
+      restSec = Math.max(0, Math.min(600, Math.round(Number(el('perfRestSec').value) || 0)));
+      startMode = el('p6StartMode') ? el('p6StartMode').value : 'AUTO_DETECT';
+      trigW = Math.max(100, Math.min(900, Math.round(Number(el('perfTriggerW').value) || 260)));
+      easyRollIn = true;
+    } else if (type === 'WINGATE_30') {
+      selectPerfSubTab('WINGATE');
+      reps = Math.max(1, Math.min(10, Math.round(Number(el('wgTargetReps') ? el('wgTargetReps').value : 1) || 1)));
+      restSec = 120;
+      startMode = el('wgStartMode') ? el('wgStartMode').value : 'AUTO_DETECT';
+      trigW = Math.max(120, Math.min(900, Math.round(Number(el('wgTriggerW') ? el('wgTriggerW').value : 260) || 260)));
+      easyRollIn = el('wgEasyRollIn') ? Boolean(el('wgEasyRollIn').checked) : true;
+    } else {
+      selectPerfSubTab('5M');
+      reps = 1;
+      restSec = 0;
+      startMode = el('aoStartMode') ? el('aoStartMode').value : 'COUNTDOWN_3S';
+      trigW = 200;
+      easyRollIn = false;
+    }
 
     var targetBrk = getEffectivePerfBrakeForType(type);
-    state.brakeLevel = targetBrk;
-    el('mBrake').textContent = targetBrk;
-    el('mBrakeSub').textContent = targetBrk > 0 ? ('Fast test-bremse (' + targetBrk + ')') : 'Fri (Kun inerti • Turbo)';
-    el('mStageSub').textContent = targetBrk > 0 ? ('Bremse ' + targetBrk + ' + Gear') : 'Kun inerti (B0)';
+    state.currentTestType = type;
+    state.perfActiveBrake = targetBrk;
+    state.perfEasyRollIn = easyRollIn;
+    state.perfStartModeActive = startMode;
 
-    var reps = type === 'ALLOUT_5M' ? 1 : Math.max(1, Math.min(20, Math.round(Number(el('perfTargetReps').value) || 2)));
-    var restSec = el('perfRestSec') ? Math.max(0, Math.min(600, Math.round(Number(el('perfRestSec').value) || 0))) : 90;
-    var trigW = Math.max(80, Math.min(900, Math.round(Number(el('perfTriggerW').value) || 220)));
-    var startMode = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
+    applyMode('PERF', true);
+    state.modeChanged = true;
+
+    el('mStageSub').textContent = titlePrefix + (targetBrk > 0 ? (' (B' + targetBrk + ')') : ' (B0)');
 
     state.perfActive = true;
     state.perfDurationS = durationSec;
@@ -1370,6 +1510,9 @@
 
       if (state.perfPhase === 'COUNTDOWN') {
         var remMs = state.perfCountdownEndMs - now;
+        if (remMs <= 1200 && state.perfEasyRollIn && state.brakeLevel !== state.perfActiveBrake) {
+          state.modeChanged = true;
+        }
         if (remMs <= 0) {
           triggerPerfSprintNow();
           return;
@@ -1378,7 +1521,7 @@
         if (ceilSec !== state.perfLeadInLeft) {
           state.perfLeadInLeft = ceilSec;
           playBeep(700, 130, 'sine');
-          updatePerfStatusText('⏳ Nedtælling: ' + ceilSec + '...', '#fbbf24');
+          updatePerfStatusText('⏳ Nedtælling til ' + formatPerfRunLabel() + ': ' + ceilSec + '...', '#fbbf24');
           refreshTimeCard();
         }
         return;
@@ -1392,14 +1535,11 @@
           playBeep(660, 110, 'sine');
         } else if (restRemS === 5 && state.perfLastRestBeepSec !== 5) {
           state.perfLastRestBeepSec = 5;
-          state.modeChanged = true; // Sæt test-bremsen tilbage på plads 5 sek før næste sprint!
           playBeep(740, 110, 'sine');
         }
         if (restRemMs <= 0 && now >= state.perfCooldownUntilMs) {
-          // Når hvile-timeren er udløbet og rytteren ikke træder hårdt, armeres næste sprint automatisk
           if ((state.wattsRaw || 0) < state.perfTriggerW * 0.72) {
-            var sm = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
-            if (sm === 'COUNTDOWN_3S' && state.perfRestSec >= 10) {
+            if (state.perfStartModeActive === 'COUNTDOWN_3S' && state.perfRestSec >= 10) {
               beginPerfCountdown();
             } else {
               armNextPerfSprint();
@@ -1470,6 +1610,7 @@
     playBeep(540, 450, 'triangle');
 
     setPerfButtonsDisabled(false);
+    updatePerfControlsUI();
     state.modeChanged = true;
 
     if (state.recording && state.samples.length > 0) {
@@ -1493,6 +1634,7 @@
     state.perfLeadInLeft = 0;
     state.perfPreBuffer = [];
     setPerfButtonsDisabled(false);
+    updatePerfControlsUI();
 
     if (saveIfCompletedReps && hadCompletedReps && state.recording && state.samples.length > 0) {
       state.currentTestName = state.perfRepPeaks.length + 'x ' + state.perfTitlePrefix + ' ' + new Date().toLocaleString('da-DK');
@@ -1856,7 +1998,13 @@
     if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
       window.SRM.charts.drawStepStaircase(stepCanvas, state);
     }
+    if (lastCompletedLiveRecord && el('liveWingateWrap') && el('liveWingateWrap').style.display !== 'none') {
+      window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), lastCompletedLiveRecord, false);
+    }
     if (activeDetailTest && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
+      if (el('detailWingateWrap') && el('detailWingateWrap').style.display !== 'none') {
+        window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), activeDetailTest, false);
+      }
       var dSeries = [];
       for (var k = 0; k < activeDetailTest.samples.length; k++) {
         var s = activeDetailTest.samples[k];
@@ -1988,59 +2136,59 @@
   el('workoutToggleBtn').addEventListener('click', toggleWorkout);
   el('workoutNextBtn').addEventListener('click', advanceWorkoutBlock);
 
-  el('perfLoadMode').addEventListener('change', function () {
-    if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
-  updatePerfControlsUI();
-  updateFreeRoadUI();
-    state.modeChanged = true;
-    window.SRM.storage.saveSettings();
-  });
-  el('perfBrakeVal').addEventListener('change', function () {
-    state.modeChanged = true;
-    window.SRM.storage.saveSettings();
-  });
-  if (el('calcWingateBrakeBtn')) {
-    el('calcWingateBrakeBtn').addEventListener('click', calcRecommendedWingateBrake);
-  }
-  if (el('calcAlloutBrakeBtn')) {
-    el('calcAlloutBrakeBtn').addEventListener('click', calcRecommendedAlloutBrake);
-  }
-  if (el('perfAlloutBrakeVal')) {
-    el('perfAlloutBrakeVal').addEventListener('change', function () {
-      state.modeChanged = true;
+  if (el('subTab6s')) el('subTab6s').addEventListener('click', function () { selectPerfSubTab('6S'); });
+  if (el('subTabWingate')) el('subTabWingate').addEventListener('click', function () { selectPerfSubTab('WINGATE'); });
+  if (el('subTab5m')) el('subTab5m').addEventListener('click', function () { selectPerfSubTab('5M'); });
+
+  var stepAdjBtns = document.querySelectorAll('.step-adj');
+  for (var sa = 0; sa < stepAdjBtns.length; sa++) {
+    stepAdjBtns[sa].addEventListener('click', function () {
+      var targetId = this.getAttribute('data-target');
+      var stepDelta = Number(this.getAttribute('data-step')) || 0;
+      var inp = el(targetId);
+      if (!inp) return;
+      var minV = inp.min !== '' ? Number(inp.min) : -Infinity;
+      var maxV = inp.max !== '' ? Number(inp.max) : Infinity;
+      var nextV = Math.max(minV, Math.min(maxV, (Number(inp.value) || 0) + stepDelta));
+      inp.value = nextV;
+      updatePerfControlsUI();
       window.SRM.storage.saveSettings();
     });
   }
-  if (el('perf6sBrakeVal')) {
-    el('perf6sBrakeVal').addEventListener('change', function () {
-      state.modeChanged = true;
-      window.SRM.storage.saveSettings();
-    });
+
+  function bindPresetGroup(sel, inputId) {
+    var btns = document.querySelectorAll(sel);
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function () {
+        var v = Number(this.getAttribute('data-val'));
+        if (el(inputId)) el(inputId).value = v;
+        updatePerfControlsUI();
+        window.SRM.storage.saveSettings();
+      });
+    }
   }
-  if (el('zero6sBrakeBtn')) {
-    el('zero6sBrakeBtn').addEventListener('click', function () {
-      var cur6 = Number(el('perf6sBrakeVal').value) || 0;
-      el('perf6sBrakeVal').value = cur6 > 0 ? 0 : 1300;
-      state.modeChanged = true;
-      window.SRM.storage.saveSettings();
-    });
-  }
-  if (el('perfStartMode')) {
-    el('perfStartMode').addEventListener('change', function () {
-      if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
-  updatePerfControlsUI();
-  updateFreeRoadUI();
-      window.SRM.storage.saveSettings();
-    });
-  }
-  if (el('perfTargetReps')) {
-    el('perfTargetReps').addEventListener('change', window.SRM.storage.saveSettings);
-  }
-  if (el('perfRestSec')) {
-    el('perfRestSec').addEventListener('change', window.SRM.storage.saveSettings);
-  }
-  if (el('perfTriggerW')) {
-    el('perfTriggerW').addEventListener('change', window.SRM.storage.saveSettings);
+  bindPresetGroup('.p6Preset', 'perf6sBrakeVal');
+  bindPresetGroup('.wgPreset', 'perfBrakeVal');
+  bindPresetGroup('.aoPreset', 'perfAlloutBrakeVal');
+
+  if (el('calc6sBrakeBtn')) el('calc6sBrakeBtn').addEventListener('click', calcRecommended6sBrake);
+  if (el('calcWingateBrakeBtn')) el('calcWingateBrakeBtn').addEventListener('click', calcRecommendedWingateBrake);
+  if (el('calcAlloutBrakeBtn')) el('calcAlloutBrakeBtn').addEventListener('click', calcRecommendedAlloutBrake);
+
+  var perfInputsToWatch = [
+    'perf6sBrakeVal', 'perfTargetReps', 'perfRestSec', 'p6StartMode', 'perfTriggerW',
+    'perfBrakeVal', 'wgStartMode', 'wgTriggerW', 'wgTargetReps', 'wgEasyRollIn',
+    'perfAlloutBrakeVal', 'aoStartMode'
+  ];
+  for (var piw = 0; piw < perfInputsToWatch.length; piw++) {
+    var pEl = el(perfInputsToWatch[piw]);
+    if (pEl) {
+      pEl.addEventListener('input', updatePerfControlsUI);
+      pEl.addEventListener('change', function () {
+        updatePerfControlsUI();
+        window.SRM.storage.saveSettings();
+      });
+    }
   }
 
   el('start6sBtn').addEventListener('click', function () { startPerfProtocol('PEAK_6S', 6, '6s Peak Power'); });
@@ -2049,8 +2197,7 @@
   if (el('skipPerfRestBtn')) {
     el('skipPerfRestBtn').addEventListener('click', function () {
       if (!state.perfActive || state.perfPhase !== 'REST_COOLDOWN') return;
-      var sm = el('perfStartMode') ? el('perfStartMode').value : 'AUTO_DETECT';
-      if (sm === 'COUNTDOWN_3S') beginPerfCountdown();
+      if (state.perfStartModeActive === 'COUNTDOWN_3S') beginPerfCountdown();
       else armNextPerfSprint();
     });
   }
@@ -2329,8 +2476,20 @@
         { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
       );
       el('detailMetricsGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(sumObj);
+      if (el('detailWingateWrap') && el('detailWingateCanvas')) {
+        var isWgOrPeak = (test.testType === 'WINGATE_30' || test.testType === 'PEAK_6S');
+        el('detailWingateWrap').style.display = isWgOrPeak ? 'block' : 'none';
+        if (isWgOrPeak) {
+          if (el('detailWingateTitle')) {
+            el('detailWingateTitle').textContent = test.testType === 'WINGATE_30'
+              ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
+              : '6s Peak Power – Højopløst Sprint- & Kadenceprofil';
+          }
+          window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), Object.assign({}, test, { summary: sumObj }), false);
+        }
+      }
       if (el('detailStagesWrap')) {
-        el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages);
+        el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages, sumObj);
       }
       var series = [];
       for (var k = 0; k < test.samples.length; k++) {
@@ -2387,7 +2546,7 @@
       e.preventDefault();
       if (state.recording || state.stepActive || state.workoutActive || state.perfActive) stopUserSessionAndSave();
       else startRecording('Test', 'GENERAL');
-    } else if (e.code === 'ArrowUp' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL')) {
+    } else if (e.code === 'ArrowUp' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL' || (state.mode === 'PERF' && state.currentTestType === 'ALLOUT_5M'))) {
       e.preventDefault();
       if (state.mode === 'ERG') {
         setTargetWatts(state.targetWatts + 10);
@@ -2395,12 +2554,17 @@
         state.freeBrake = Math.min(4095, (state.freeBrake || 0) + 100);
         updateFreeRoadUI();
         window.SRM.storage.saveSettings();
+      } else if (state.mode === 'PERF') {
+        state.perfActiveBrake = Math.min(4095, (state.perfActiveBrake || 2350) + 100);
+        if (el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = state.perfActiveBrake;
+        state.modeChanged = true;
+        updatePerfControlsUI();
       } else {
         state.manualBrake = Math.min(4095, (state.manualBrake || 0) + 100);
         el('manualBrakeSlider').value = state.manualBrake;
         el('manualBrakeVal').textContent = state.manualBrake;
       }
-    } else if (e.code === 'ArrowDown' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL')) {
+    } else if (e.code === 'ArrowDown' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL' || (state.mode === 'PERF' && state.currentTestType === 'ALLOUT_5M'))) {
       e.preventDefault();
       if (state.mode === 'ERG') {
         setTargetWatts(state.targetWatts - 10);
@@ -2408,6 +2572,11 @@
         state.freeBrake = Math.max(0, (state.freeBrake || 0) - 100);
         updateFreeRoadUI();
         window.SRM.storage.saveSettings();
+      } else if (state.mode === 'PERF') {
+        state.perfActiveBrake = Math.max(400, (state.perfActiveBrake || 2350) - 100);
+        if (el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = state.perfActiveBrake;
+        state.modeChanged = true;
+        updatePerfControlsUI();
       } else {
         state.manualBrake = Math.max(0, (state.manualBrake || 0) - 100);
         el('manualBrakeSlider').value = state.manualBrake;
@@ -2464,7 +2633,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.18.0',
+      appVersion: '9.19.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });

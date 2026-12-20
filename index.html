@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.18.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.19.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -23,7 +23,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.18</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.19</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -208,6 +208,13 @@
             <button id="closeLiveResultBtn" type="button" style="padding:0.2rem 0.5rem; font-size:0.78rem;">Skjul</button>
           </div>
           <div id="liveResultGrid" class="result-grid"></div>
+          <div id="liveWingateWrap" class="wingate-chart-box" style="display: none;">
+            <div class="wingate-chart-head">
+              <span id="liveWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
+              <span class="wingate-legend"><i class="lg-w"></i>Watt (15 Hz) &nbsp;<i class="lg-b"></i>5s/1s blok-gns &nbsp;<i class="lg-c"></i>Kadence (RPM) &nbsp;<i class="lg-f"></i>Fatigue Slope</span>
+            </div>
+            <canvas id="liveWingateCanvas" width="1140" height="260"></canvas>
+          </div>
           <div id="liveResultStages"></div>
         </div>
       </section>
@@ -316,80 +323,201 @@
             <div id="workoutLoadedInfo" class="hint" style="margin-top:0.45rem;">Ingen protokol indlæst endnu. Upload fra Intervals.icu (.zwo/.erg/.mrc) eller vælg en kalibreringsskabelon.</div>
           </div>
 
-          <!-- FANE 3: SPRINT & ALL-OUT TESTS -->
+          <!-- FANE 3: SPRINT & ALL-OUT TESTS (OPDELT I 3 TYDELIGE UNDERFANER) -->
           <div id="panelPerf" class="tab-panel" style="display: none;">
-            <div class="row" style="justify-content: space-between; margin-bottom: 0.55rem; gap: 0.5rem;">
-              <div class="row" style="gap: 0.45rem;">
-                <label for="perfLoadMode" style="font-size:0.78rem; color:var(--muted); white-space:nowrap;">Belastnings-profil:</label>
-                <select id="perfLoadMode" style="padding:0.25rem 0.5rem; font-size:0.82rem;">
-                  <option value="AUTO" selected>Smart Auto (Tilpasset bremse til 6s, Wingate &amp; 5-min All-Out)</option>
-                  <option value="TORQUE"> Brug Wingate-bremse på alle 3 tests</option>
-                  <option value="FREE">Helt fri bremse = 0 (kun svinghjuls-inerti)</option>
-                </select>
+            <div class="perf-subtabs-head">
+              <div class="perf-subtabs" role="tablist">
+                <button id="subTab6s" type="button" class="perf-subtab active">&#9889; 6s Peak Power</button>
+                <button id="subTabWingate" type="button" class="perf-subtab">&#128293; 30s Wingate</button>
+                <button id="subTab5m" type="button" class="perf-subtab">&#9968; 5 min All-Out</button>
               </div>
               <span class="badge badge-turbo" style="white-space:nowrap;" title="Højfrekvent polling (~15 Hz) er automatisk aktiv på alle Sprint &amp; All-Out tests">&#9889; ~15 Hz Turbo</span>
             </div>
 
-            <div class="row perf-config-bar" style="justify-content: space-between; margin-bottom: 0.65rem; gap: 0.55rem;">
-              <div class="row" style="gap: 0.5rem;">
-                <div class="field" style="flex-direction:row; align-items:center; gap:0.32rem;">
-                  <label for="perfStartMode" style="white-space:nowrap;">Start:</label>
-                  <select id="perfStartMode" style="padding:0.25rem 0.48rem; font-size:0.81rem;">
-                    <option value="AUTO_DETECT" selected>Auto når du træder an</option>
-                    <option value="COUNTDOWN_3S">3-2-1 lyd-nedtælling (3s)</option>
-                    <option value="INSTANT">Start straks ved klik</option>
-                  </select>
+            <!-- UNDERFANE 1: 6 SEK PEAK POWER -->
+            <div id="subPanel6s" class="perf-subpanel">
+              <div class="perf-settings-grid">
+                <div class="perf-ctrl-card">
+                  <div class="perf-ctrl-top">
+                    <span class="perf-ctrl-label">Sprint-bremse (0x23)</span>
+                    <button id="calc6sBrakeBtn" type="button" class="mini-pill-btn" title="Beregner anbefalet 6s Sprint-bremse ud fra ryttervægt, så du ikke spinner ud ved 4–6 sek">Fra vægt</button>
+                  </div>
+                  <div class="stepper-box">
+                    <button type="button" class="step-adj" data-target="perf6sBrakeVal" data-step="-100">&minus;100</button>
+                    <input id="perf6sBrakeVal" class="no-spin" type="number" min="0" max="4095" step="50" value="2500" />
+                    <button type="button" class="step-adj" data-target="perf6sBrakeVal" data-step="100">+100</button>
+                  </div>
+                  <div class="preset-pills-row">
+                    <button type="button" class="mini-pill-btn p6Preset" data-val="1900">Let (1900)</button>
+                    <button type="button" class="mini-pill-btn p6Preset" data-val="2500">Standard (2500)</button>
+                    <button type="button" class="mini-pill-btn p6Preset" data-val="3100">Tung (3100)</button>
+                    <button type="button" class="mini-pill-btn p6Preset" data-val="0">Kun inerti (0)</button>
+                  </div>
+                  <div id="p6PowerPreview" class="perf-live-est">Modstand @ 125 RPM: -- W + svinghjulsinerti</div>
                 </div>
-                <div class="field" style="flex-direction:row; align-items:center; gap:0.3rem;" title="Standard = 2 sprinter. Optagelsen pauser automatisk i hvilen mellem sprinterne, så kun de rene sprinter gemmes.">
-                  <label for="perfTargetReps" style="white-space:nowrap;">Sprinter:</label>
-                  <input id="perfTargetReps" class="num" type="number" min="1" max="20" step="1" value="2" style="width:54px;" />
-                </div>
-                <div class="field" style="flex-direction:row; align-items:center; gap:0.3rem;" title="Valgfri hviletids-nedtælling mellem sprinter i en serie (0 = armer næste sprint straks når watt er faldet ned). Du kan altid klikke 'Klar nu' for at springe resten af pausen over.">
-                  <label for="perfRestSec" style="white-space:nowrap;">Pause (s):</label>
-                  <input id="perfRestSec" class="num" type="number" min="0" max="600" step="15" value="90" style="width:62px;" />
-                </div>
-                <div id="perfTriggerWrap" class="field" style="flex-direction:row; align-items:center; gap:0.3rem;" title="Sprint-uret starter automatisk ved denne effekt (eller ved eksplosivt ryk) – inkl. 1.2 sek pre-buffer før antrittet!">
-                  <label for="perfTriggerW" style="white-space:nowrap;">Trigger (W):</label>
-                  <input id="perfTriggerW" class="num" type="number" min="80" max="900" step="10" value="220" style="width:64px;" />
+
+                <div class="perf-ctrl-card">
+                  <span class="perf-ctrl-label">Serie, Pause &amp; Start</span>
+                  <div class="perf-inline-pair">
+                    <div class="mini-field">
+                      <label for="perfTargetReps">Antal sprinter</label>
+                      <div class="stepper-box compact">
+                        <button type="button" class="step-adj" data-target="perfTargetReps" data-step="-1">&minus;</button>
+                        <input id="perfTargetReps" class="no-spin" type="number" min="1" max="20" step="1" value="2" />
+                        <button type="button" class="step-adj" data-target="perfTargetReps" data-step="1">+</button>
+                      </div>
+                    </div>
+                    <div class="mini-field">
+                      <label for="perfRestSec">Pause (sek)</label>
+                      <div class="stepper-box compact">
+                        <button type="button" class="step-adj" data-target="perfRestSec" data-step="-15">&minus;15</button>
+                        <input id="perfRestSec" class="no-spin" type="number" min="0" max="600" step="15" value="90" />
+                        <button type="button" class="step-adj" data-target="perfRestSec" data-step="15">+15</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="perf-inline-pair" style="margin-top:0.45rem;">
+                    <div class="mini-field" style="flex:1.35;">
+                      <label for="p6StartMode">Start-metode</label>
+                      <select id="p6StartMode">
+                        <option value="AUTO_DETECT" selected>Auto ved antrit</option>
+                        <option value="COUNTDOWN_3S">3-2-1 nedtælling</option>
+                        <option value="INSTANT">Straks ved klik</option>
+                      </select>
+                    </div>
+                    <div id="p6TriggerWrap" class="mini-field" style="flex:1;">
+                      <label for="perfTriggerW">Trigger (W)</label>
+                      <div class="stepper-box compact">
+                        <button type="button" class="step-adj" data-target="perfTriggerW" data-step="-20">&minus;</button>
+                        <input id="perfTriggerW" class="no-spin" type="number" min="100" max="900" step="10" value="260" />
+                        <button type="button" class="step-adj" data-target="perfTriggerW" data-step="20">+</button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
+
+              <div class="gear-guide-box">
+                <strong>Gear &amp; Bremse-guide (6s Peak):</strong> Kør i et tungt <strong>Rohloff-gear (anbefalet gear 12–14)</strong>. Under indrulning før antrit holdes bremsen automatisk let (~90 W @ 75 RPM), så benene er friske. I selve antrittet låses <strong>Sprint-bremsen (f.eks. 2500–3100)</strong> ind, så du ikke spinner ud efter 4–5 sek. Kommer din kadence over ~135 RPM til sidst, så hæv Sprint-bremsen med +300 eller vælg ét gear højere.
+              </div>
+
+              <button id="start6sBtn" type="button" class="btn-purple perf-launch-btn">&#9889; Klargør 6 sek Peak Test (2 sprinter)</button>
             </div>
 
-            <div class="protocol-cards">
-              <div class="prot-box">
-                <h4>6 sek Peak Power</h4>
-                <p>Neuromuskulær maks-sprint (standard 2 stk). Let basis-bremse giver realistisk vej-modstand før antrit i Rohloff-gear 11–14.</p>
-                <div id="perf6sBrakeRow" class="prot-brake-row">
-                  <label for="perf6sBrakeVal">Basis-bremse:</label>
-                  <input id="perf6sBrakeVal" class="num" type="number" min="0" max="4095" step="50" value="1300" style="width:68px;" title="Let basis-modstand (f.eks. 1300 ≈ 95 W rul ved 75 RPM i gear 12; sæt 0 for helt fri bremse)" />
-                  <button id="zero6sBrakeBtn" type="button" class="mini-prot-btn" title="Sæt til 0 (kun svinghjuls-inerti) eller 1300 (let vej-modstand)">0 / 1300</button>
+            <!-- UNDERFANE 2: 30 SEK WINGATE -->
+            <div id="subPanelWingate" class="perf-subpanel" style="display: none;">
+              <div class="perf-settings-grid">
+                <div class="perf-ctrl-card">
+                  <div class="perf-ctrl-top">
+                    <span class="perf-ctrl-label">Wingate Moment-bremse (0x23)</span>
+                    <button id="calcWingateBrakeBtn" type="button" class="mini-pill-btn" title="Beregner anbefalet Wingate-bremse ud fra ryttervægt (~0.075 kp/kg standard Wingate)">Fra vægt</button>
+                  </div>
+                  <div class="stepper-box">
+                    <button type="button" class="step-adj" data-target="perfBrakeVal" data-step="-100">&minus;100</button>
+                    <input id="perfBrakeVal" class="no-spin" type="number" min="800" max="4095" step="50" value="3150" />
+                    <button type="button" class="step-adj" data-target="perfBrakeVal" data-step="100">+100</button>
+                  </div>
+                  <div class="preset-pills-row">
+                    <button type="button" class="mini-pill-btn wgPreset" data-val="2700">Let (2700)</button>
+                    <button type="button" class="mini-pill-btn wgPreset" data-val="3150">Standard (3150)</button>
+                    <button type="button" class="mini-pill-btn wgPreset" data-val="3600">Tung / Elite (3600)</button>
+                  </div>
+                  <div id="wgPowerPreview" class="perf-live-est">Modstand @ 125 / 90 RPM: -- / -- W</div>
                 </div>
-                <button id="start6sBtn" type="button" class="btn-purple" style="width:100%;">Klargør 6s Peak</button>
-              </div>
-              <div class="prot-box">
-                <h4>30 sek Wingate</h4>
-                <p>Anaerob kapacitet mod fast moment-bremse. Måler Peak (1s/5s), 30s Mean, Min (5s), Fatigue % &amp; kJ.</p>
-                <div id="perfBrakeWrap" class="prot-brake-row">
-                  <label for="perfBrakeVal">Wingate-bremse:</label>
-                  <input id="perfBrakeVal" class="num" type="number" min="400" max="4095" step="50" value="2850" style="width:68px;" title="Fast magnetbremse (0-4095) til 30s Wingate" />
-                  <button id="calcWingateBrakeBtn" type="button" class="mini-prot-btn" title="Beregner anbefalet Wingate-bremse ud fra ryttervægt (~0.75 Nm/kg)">Fra vægt</button>
+
+                <div class="perf-ctrl-card">
+                  <span class="perf-ctrl-label">Start &amp; Gentagelser (Standard = 1 test)</span>
+                  <div class="perf-inline-pair">
+                    <div class="mini-field" style="flex:1.45;">
+                      <label for="wgStartMode">Start-metode</label>
+                      <select id="wgStartMode">
+                        <option value="AUTO_DETECT" selected>Auto ved antrit (rullende)</option>
+                        <option value="COUNTDOWN_3S">3-2-1 lyd-nedtælling (3s)</option>
+                        <option value="INSTANT">Straks ved klik</option>
+                      </select>
+                    </div>
+                    <div id="wgTriggerWrap" class="mini-field" style="flex:1;">
+                      <label for="wgTriggerW">Trigger (W)</label>
+                      <div class="stepper-box compact">
+                        <button type="button" class="step-adj" data-target="wgTriggerW" data-step="-20">&minus;</button>
+                        <input id="wgTriggerW" class="no-spin" type="number" min="120" max="900" step="10" value="260" />
+                        <button type="button" class="step-adj" data-target="wgTriggerW" data-step="20">+</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="perf-inline-pair" style="margin-top:0.45rem;">
+                    <div class="mini-field">
+                      <label for="wgTargetReps">Antal Wingates</label>
+                      <div class="stepper-box compact">
+                        <button type="button" class="step-adj" data-target="wgTargetReps" data-step="-1">&minus;</button>
+                        <input id="wgTargetReps" class="no-spin" type="number" min="1" max="10" step="1" value="1" />
+                        <button type="button" class="step-adj" data-target="wgTargetReps" data-step="1">+</button>
+                      </div>
+                    </div>
+                    <label class="check-label" style="margin-top:1.15rem; font-size:0.78rem;" title="Holder let rullemodstand (~90 W) indtil du træder an, så den tunge Wingate-bremse først kobles ind præcis ved spurtstart!">
+                      <input id="wgEasyRollIn" type="checkbox" checked />
+                      Let indrulning før start
+                    </label>
+                  </div>
                 </div>
-                <button id="startWingateBtn" type="button" class="btn-warn" style="width:100%;">Klargør 30s Wingate</button>
               </div>
-              <div class="prot-box">
-                <h4>5 min All-Out</h4>
-                <p>VO2max / MAP test med fast landevejs-bremse, så du selv styrer pacing frit med Rohloff-gearet (gear 11–13) og kadencen!</p>
-                <div id="perf5mBrakeRow" class="prot-brake-row">
-                  <label for="perfAlloutBrakeVal">5m-bremse:</label>
-                  <input id="perfAlloutBrakeVal" class="num" type="number" min="400" max="4095" step="50" value="2350" style="width:68px;" title="Fast basis-bremse til 5-min All-Out (uden magnetbremse kan svinghjulet kun yde ~35 W i steady-state!)" />
-                  <button id="calcAlloutBrakeBtn" type="button" class="mini-prot-btn" title="Beregner ideel 5-min bremse ud fra FTP (~118% FTP ved 92 RPM i dit aktive Rohloff-gear)">Fra FTP</button>
-                </div>
-                <button id="start5mBtn" type="button" class="btn-primary" style="width:100%;">Klargør 5 min All-Out</button>
+
+              <div class="gear-guide-box">
+                <strong>Gear &amp; Bremse-guide (30s Wingate):</strong> Vælg ét fast tungt <strong>Rohloff-gear (anbefalet gear 12 eller 13)</strong> før start – <em>skift ikke gear under selve de 30 sek</em>. Rul roligt ved 70–80 RPM i den lette indrulning; så snart du træder maks an over Trigger-grænsen, kobles den fulde Wingate-bremse ind. Efter 30s tegnes automatisk <strong>Wattbike/Wingate-graf med 5s-blokke og Fatigue Index %</strong>.
               </div>
+
+              <button id="startWingateBtn" type="button" class="btn-warn perf-launch-btn">&#128293; Klargør 30 sek Wingate (1 test)</button>
             </div>
 
-            <div class="row" style="justify-content: space-between; align-items: center; gap: 0.5rem;">
-              <span id="perfSeriesStatus" class="hint" style="margin:0;">Standard: 2 sprinter med 90s hvile-timer – klik på en test, og træd an når du er klar.</span>
+            <!-- UNDERFANE 3: 5 MIN ALL-OUT -->
+            <div id="subPanel5m" class="perf-subpanel" style="display: none;">
+              <div class="perf-settings-grid">
+                <div class="perf-ctrl-card">
+                  <div class="perf-ctrl-top">
+                    <span class="perf-ctrl-label">5-min Landevejs-bremse (0x23)</span>
+                    <button id="calcAlloutBrakeBtn" type="button" class="mini-pill-btn" title="Beregner ideel 5-min basis-bremse ud fra FTP, så ~92 RPM i dit aktive gear svarer til ~118% FTP">Fra FTP</button>
+                  </div>
+                  <div class="stepper-box">
+                    <button type="button" class="step-adj" data-target="perfAlloutBrakeVal" data-step="-100">&minus;100</button>
+                    <input id="perfAlloutBrakeVal" class="no-spin" type="number" min="600" max="4095" step="50" value="2350" />
+                    <button type="button" class="step-adj" data-target="perfAlloutBrakeVal" data-step="100">+100</button>
+                  </div>
+                  <div class="preset-pills-row">
+                    <button type="button" class="mini-pill-btn aoPreset" data-val="1950">Let (1950)</button>
+                    <button type="button" class="mini-pill-btn aoPreset" data-val="2350">Standard (2350)</button>
+                    <button type="button" class="mini-pill-btn aoPreset" data-val="2750">Tung (2750)</button>
+                  </div>
+                  <div id="aoPowerPreview" class="perf-live-est">Steady @ 85 / 92 / 100 RPM: -- / -- / -- W</div>
+                </div>
+
+                <div class="perf-ctrl-card">
+                  <span class="perf-ctrl-label">Start-metode (300 sek = 1 test)</span>
+                  <div class="mini-field" style="margin-top:0.2rem;">
+                    <label for="aoStartMode">Start af 5-min ur</label>
+                    <select id="aoStartMode">
+                      <option value="COUNTDOWN_3S" selected>3-2-1 lyd-nedtælling (Anbefalet)</option>
+                      <option value="INSTANT">Start uret straks ved klik</option>
+                      <option value="AUTO_DETECT">Auto når du passerer Trigger-watt</option>
+                    </select>
+                  </div>
+                  <div class="hint" style="margin-top:0.55rem; font-size:0.76rem;">
+                    Tip: Du kan også finjustere bremsen &plusmn;100 under testen med <strong>Pil Op / Pil Ned</strong>, eller bare skifte Rohloff-gear som på landevej.
+                  </div>
+                </div>
+              </div>
+
+              <div class="gear-guide-box">
+                <strong>Gear &amp; Bremse-guide (5 min All-Out):</strong> Uden magnetbremse yder svinghjulet kun ~35 W i jævn fart. Her holder magnetbremsen et fast "landevejs-felt" (f.eks. 2350 via <em>Fra FTP</em>), mens du styrer hele din 5-minutters pacing frit ved at <strong>skifte Rohloff-gear (typisk gear 11–13) og kadence (85–98 RPM)</strong>. Måler 5m Gns, W/kg, Pacing-split (1. vs 2. halvdel) og kJ.
+              </div>
+
+              <button id="start5mBtn" type="button" class="btn-primary perf-launch-btn">&#9968; Start 5 min All-Out Test</button>
+            </div>
+
+            <!-- FÆLLES LIVE STATUS & KONTROLBAR UNDER AKTIV TEST -->
+            <div class="perf-status-footer">
+              <span id="perfSeriesStatus" class="hint" style="margin:0;">Vælg test-fane ovenfor – indstillinger og gear-guide er tilpasset hver enkelt test.</span>
               <div class="row" style="gap:0.4rem;">
                 <button id="skipPerfRestBtn" type="button" class="btn-primary" style="display:none;">Klar nu (armér næste)</button>
                 <button id="finishPerfSeriesBtn" type="button" class="btn-success" style="display:none;">Gem serie nu</button>
@@ -544,6 +672,13 @@
           </div>
         </div>
         <div id="detailMetricsGrid" class="result-grid" style="margin-bottom: 0.75rem;"></div>
+        <div id="detailWingateWrap" class="wingate-chart-box" style="display: none; margin-bottom: 0.75rem;">
+          <div class="wingate-chart-head">
+            <span id="detailWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
+            <span class="wingate-legend"><i class="lg-w"></i>Watt &nbsp;<i class="lg-b"></i>Blok-gns &nbsp;<i class="lg-c"></i>Kadence (RPM) &nbsp;<i class="lg-f"></i>Fatigue Slope</span>
+          </div>
+          <canvas id="detailWingateCanvas" width="1140" height="260"></canvas>
+        </div>
         <div id="detailStagesWrap" style="margin-bottom: 0.75rem;"></div>
         <canvas id="detailChart" width="1140" height="230"></canvas>
       </div>
@@ -665,7 +800,7 @@
 
         <div class="row" style="justify-content: space-between;">
           <div>
-            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.18.0</strong></span>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.19.0</strong></span>
             <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
           </div>
           <div class="row">
@@ -683,16 +818,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.18.0" defer></script>
-  <script src="./js/audio.js?v=9.18.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.18.0" defer></script>
-  <script src="./js/storage.js?v=9.18.0" defer></script>
-  <script src="./js/metrics.js?v=9.18.0" defer></script>
-  <script src="./js/workout.js?v=9.18.0" defer></script>
-  <script src="./js/charts.js?v=9.18.0" defer></script>
-  <script src="./js/export.js?v=9.18.0" defer></script>
-  <script src="./js/protocol.js?v=9.18.0" defer></script>
-  <script src="./js/pwa.js?v=9.18.0" defer></script>
-  <script src="./js/app.js?v=9.18.0" defer></script>
+  <script src="./js/utils.js?v=9.19.0" defer></script>
+  <script src="./js/audio.js?v=9.19.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.19.0" defer></script>
+  <script src="./js/storage.js?v=9.19.0" defer></script>
+  <script src="./js/metrics.js?v=9.19.0" defer></script>
+  <script src="./js/workout.js?v=9.19.0" defer></script>
+  <script src="./js/charts.js?v=9.19.0" defer></script>
+  <script src="./js/export.js?v=9.19.0" defer></script>
+  <script src="./js/protocol.js?v=9.19.0" defer></script>
+  <script src="./js/pwa.js?v=9.19.0" defer></script>
+  <script src="./js/app.js?v=9.19.0" defer></script>
 </body>
 </html>

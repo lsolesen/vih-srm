@@ -529,12 +529,266 @@
     return true;
   }
 
+
+  function drawWingateAnalysisChart(targetCanvas, record, forceLight) {
+    if (!targetCanvas || !record || !record.samples || record.samples.length < 3) return false;
+    var tType = record.testType || (record.summary && record.summary.testType) || '';
+    if (tType !== 'WINGATE_30' && tType !== 'PEAK_6S') return false;
+
+    var summary = record.summary || window.SRM.metrics.computeProtocolSummary(
+      record.samples,
+      { testType: tType, athleteWeight: record.athleteWeight || 75 }
+    );
+
+    var allS = record.samples;
+    var stGroups = {};
+    var stKeys = [];
+    for (var i = 0; i < allS.length; i++) {
+      var ses = allS[i].step_elapsed_s;
+      if (ses !== '' && ses !== undefined && ses !== null && Number(ses) < -0.08) continue;
+      var sk = String(allS[i].stage || '1');
+      if (!stGroups[sk]) { stGroups[sk] = []; stKeys.push(sk); }
+      stGroups[sk].push(allS[i]);
+    }
+    var chosen = allS;
+    var chosenStageLabel = '';
+    if (stKeys.length >= 1) {
+      var bestPk = -1;
+      for (var k = 0; k < stKeys.length; k++) {
+        var grp = stGroups[stKeys[k]];
+        var gPk = maxInList(grp, function (x) { return Number(x.watts) || 0; });
+        if (gPk > bestPk && grp.length >= 3) {
+          bestPk = gPk;
+          chosen = grp;
+          chosenStageLabel = stKeys.length > 1 ? (' (Bedste: Sprint #' + stKeys[k] + ')') : '';
+        }
+      }
+    }
+    if (chosen.length < 3) chosen = allS;
+
+    var surf = prepareCanvas(targetCanvas, 1140, 260);
+    var c = surf.ctx, w = surf.w, h = surf.h;
+    var pal = forceLight ? {
+      gridLine: '#e2e8f0',
+      mutedStrong: '#475569',
+      muted: '#64748b',
+      text: '#0f172a',
+      border: '#cbd5e1',
+      watt: '#0284c7',
+      cad: '#16a34a',
+      warn: '#d97706',
+      bad: '#dc2626'
+    } : getPalette();
+
+    c.clearRect(0, 0, w, h);
+    if (forceLight) {
+      c.fillStyle = '#f8fafc';
+      c.fillRect(0, 0, w, h);
+    }
+
+    var t0Ms = Number(chosen[0].timestamp_ms) || 0;
+    var pts = [];
+    var peakPt = { t: 0, w: 0, c: 0 };
+    var maxCad = 100;
+    for (var p = 0; p < chosen.length; p++) {
+      var sp = chosen[p];
+      var tSec = t0Ms > 0 ? Math.max(0, (Number(sp.timestamp_ms) - t0Ms) / 1000) : Math.max(0, Number(sp.step_elapsed_s) || Number(sp.elapsed_s) || 0);
+      var pw = Math.max(0, Number(sp.watts) || 0);
+      var pc = Math.max(0, Number(sp.cadence_est) || 0);
+      pts.push({ t: tSec, w: pw, c: pc });
+      if (pw > peakPt.w) peakPt = { t: tSec, w: pw, c: pc };
+      if (pc > maxCad) maxCad = pc;
+    }
+
+    var nominalDur = tType === 'WINGATE_30' ? 30 : 6;
+    var maxT = Math.max(nominalDur, pts[pts.length - 1].t || nominalDur);
+    var maxW = Math.max(300, peakPt.w * 1.18);
+    var minCadAxis = 40;
+    var maxCadAxis = Math.max(150, Math.ceil((maxCad + 12) / 20) * 20);
+
+    var padL = 52, padR = 54, padT = 26, padB = 28;
+    var plotW = Math.max(120, w - padL - padR);
+    var plotH = Math.max(80, h - padT - padB);
+
+    function xForT(tVal) { return padL + Math.max(0, Math.min(1, tVal / maxT)) * plotW; }
+    function yForW(wVal) { return padT + plotH - Math.max(0, Math.min(1, wVal / maxW)) * plotH; }
+    function yForCad(cVal) {
+      var norm = (cVal - minCadAxis) / Math.max(20, maxCadAxis - minCadAxis);
+      return padT + plotH - Math.max(0, Math.min(1, norm)) * plotH;
+    }
+
+    c.lineWidth = 1;
+    c.font = '11px system-ui, sans-serif';
+    for (var g = 0; g <= 4; g++) {
+      var frac = g / 4;
+      var gy = padT + plotH - frac * plotH;
+      c.strokeStyle = pal.gridLine;
+      c.beginPath(); c.moveTo(padL, gy); c.lineTo(padL + plotW, gy); c.stroke();
+
+      var wLbl = Math.round(maxW * frac) + ' W';
+      c.fillStyle = pal.mutedStrong;
+      c.textAlign = 'right';
+      c.fillText(wLbl, padL - 6, gy + 4);
+
+      var cadLbl = Math.round(minCadAxis + (maxCadAxis - minCadAxis) * frac) + ' rpm';
+      c.fillStyle = pal.cad;
+      c.textAlign = 'left';
+      c.fillText(cadLbl, padL + plotW + 6, gy + 4);
+    }
+
+    var stepT = tType === 'WINGATE_30' ? 5 : 1;
+    c.textAlign = 'center';
+    c.fillStyle = pal.mutedStrong;
+    for (var tx = 0; tx <= nominalDur; tx += stepT) {
+      var xx = xForT(tx);
+      c.strokeStyle = pal.gridLine;
+      c.beginPath(); c.moveTo(xx, padT); c.lineTo(xx, padT + plotH); c.stroke();
+      c.fillText(tx + 's', xx, h - 8);
+    }
+
+    if (summary.timeBins && summary.timeBins.length > 0) {
+      for (var b = 0; b < summary.timeBins.length; b++) {
+        var bin = summary.timeBins[b];
+        var bx0 = xForT(bin.startS) + 2;
+        var bx1 = xForT(Math.min(maxT, bin.endS)) - 2;
+        var bw = Math.max(6, bx1 - bx0);
+        var by = yForW(bin.avgW);
+        var bh = (padT + plotH) - by;
+
+        c.fillStyle = forceLight ? 'rgba(2, 132, 199, 0.11)' : 'rgba(56, 189, 248, 0.13)';
+        c.fillRect(bx0, by, bw, bh);
+        c.strokeStyle = forceLight ? 'rgba(2, 132, 199, 0.32)' : 'rgba(56, 189, 248, 0.28)';
+        c.lineWidth = 1;
+        c.strokeRect(bx0, by, bw, bh);
+
+        if (bw >= 34 && bh >= 16) {
+          c.fillStyle = forceLight ? '#0369a1' : '#7dd3fc';
+          c.font = '700 10.5px system-ui, sans-serif';
+          c.textAlign = 'center';
+          c.fillText(bin.avgW + 'W', bx0 + bw / 2, Math.min(padT + plotH - 4, by + 13));
+        }
+      }
+    }
+
+    var meanVal = summary.meanWatts || 0;
+    if (meanVal > 0) {
+      var yMean = yForW(meanVal);
+      c.save();
+      c.strokeStyle = forceLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.55)';
+      if (c.setLineDash) c.setLineDash([6, 5]);
+      c.lineWidth = 1.4;
+      c.beginPath(); c.moveTo(padL, yMean); c.lineTo(padL + plotW, yMean); c.stroke();
+      c.restore();
+
+      c.fillStyle = pal.text;
+      c.font = '700 10.5px system-ui, sans-serif';
+      c.textAlign = 'right';
+      c.fillText((tType === 'WINGATE_30' ? '30s Gns: ' : '6s Gns: ') + Math.round(meanVal) + ' W', padL + plotW - 6, Math.max(padT + 12, yMean - 5));
+    }
+
+    var grad = c.createLinearGradient(0, padT, 0, padT + plotH);
+    grad.addColorStop(0, forceLight ? 'rgba(2, 132, 199, 0.28)' : 'rgba(56, 189, 248, 0.30)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+
+    c.beginPath();
+    c.moveTo(xForT(pts[0].t), padT + plotH);
+    for (var m = 0; m < pts.length; m++) {
+      c.lineTo(xForT(pts[m].t), yForW(pts[m].w));
+    }
+    c.lineTo(xForT(pts[pts.length - 1].t), padT + plotH);
+    c.closePath();
+    c.fillStyle = grad;
+    c.fill();
+
+    c.strokeStyle = pal.watt;
+    c.lineWidth = 2.6;
+    c.lineJoin = 'round';
+    c.beginPath();
+    for (var m2 = 0; m2 < pts.length; m2++) {
+      var xw = xForT(pts[m2].t);
+      var yw = yForW(pts[m2].w);
+      if (m2 === 0) c.moveTo(xw, yw); else c.lineTo(xw, yw);
+    }
+    c.stroke();
+
+    c.strokeStyle = pal.cad;
+    c.lineWidth = 2.0;
+    c.beginPath();
+    for (var ci = 0; ci < pts.length; ci++) {
+      var xc = xForT(pts[ci].t);
+      var yc = yForCad(pts[ci].c);
+      if (ci === 0) c.moveTo(xc, yc); else c.lineTo(xc, yc);
+    }
+    c.stroke();
+
+    if (tType === 'WINGATE_30' && summary.wingatePeak5s > 0 && summary.wingateMin5s > 0) {
+      var tPeakSlope = Math.max(1.5, Math.min(8, peakPt.t || 2.5));
+      var tEndSlope = Math.max(tPeakSlope + 5, maxT - 2.5);
+      var xF1 = xForT(tPeakSlope), yF1 = yForW(summary.wingatePeak5s);
+      var xF2 = xForT(tEndSlope), yF2 = yForW(summary.wingateMin5s);
+
+      c.save();
+      c.strokeStyle = '#f59e0b';
+      if (c.setLineDash) c.setLineDash([7, 4]);
+      c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(xF1, yF1); c.lineTo(xF2, yF2); c.stroke();
+      c.restore();
+
+      c.fillStyle = '#f59e0b';
+      c.beginPath(); c.arc(xF2, yF2, 4.5, 0, Math.PI * 2); c.fill();
+
+      var fiText = 'Fatigue Index: ' + summary.fatigueIndexPct + '% (−' + (summary.powerDropW || Math.round(summary.wingatePeak5s - summary.wingateMin5s)) + ' W' +
+        (summary.fatigueRateWs ? (' • −' + summary.fatigueRateWs + ' W/s') : '') + ')';
+      c.font = '800 11.5px system-ui, sans-serif';
+      var fiW = c.measureText(fiText).width + 16;
+      var fiX = Math.min(padL + plotW - fiW - 6, Math.max(padL + 110, (xF1 + xF2) / 2 - fiW / 2));
+      var fiY = Math.max(padT + 4, Math.min(padT + plotH - 28, (yF1 + yF2) / 2 - 24));
+
+      c.fillStyle = forceLight ? 'rgba(254, 243, 199, 0.95)' : 'rgba(15, 23, 42, 0.90)';
+      c.fillRect(fiX, fiY, fiW, 21);
+      c.strokeStyle = '#f59e0b';
+      c.lineWidth = 1.4;
+      c.strokeRect(fiX, fiY, fiW, 21);
+      c.fillStyle = forceLight ? '#b45309' : '#fbbf24';
+      c.textAlign = 'center';
+      c.fillText(fiText, fiX + fiW / 2, fiY + 14.5);
+    }
+
+    if (peakPt.w > 0) {
+      var xPk = xForT(peakPt.t);
+      var yPk = yForW(peakPt.w);
+      c.fillStyle = '#fbbf24';
+      c.beginPath(); c.arc(xPk, yPk, 5, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#0f172a';
+      c.lineWidth = 1.5;
+      c.stroke();
+
+      var pkTxt = 'Peak: ' + Math.round(peakPt.w) + ' W @ ' + peakPt.t.toFixed(1) + 's (' + Math.round(peakPt.c) + ' RPM)' + chosenStageLabel;
+      c.font = '800 11px system-ui, sans-serif';
+      var pkW = c.measureText(pkTxt).width + 14;
+      var pkX = Math.max(padL + 4, Math.min(padL + plotW - pkW - 4, xPk + 8));
+      var pkY = Math.max(4, yPk - 22);
+      c.fillStyle = 'rgba(15, 23, 42, 0.90)';
+      c.fillRect(pkX, pkY, pkW, 19);
+      c.strokeStyle = pal.watt;
+      c.lineWidth = 1.2;
+      c.strokeRect(pkX, pkY, pkW, 19);
+      c.fillStyle = '#f8fafc';
+      c.textAlign = 'left';
+      c.fillText(pkTxt, pkX + 7, pkY + 13.5);
+    }
+
+    c.textAlign = 'left';
+    return true;
+  }
+
   window.SRM.charts = {
     invalidateThemeCache: invalidateThemeCache,
     updateTargetAccuracyUI: updateTargetAccuracyUI,
     drawLiveChart: drawLiveChart,
     scheduleLiveChartDraw: scheduleLiveChartDraw,
     drawStepStaircase: drawStepStaircase,
-    drawWorkoutProfile: drawWorkoutProfile
+    drawWorkoutProfile: drawWorkoutProfile,
+    drawWingateAnalysisChart: drawWingateAnalysisChart
   };
 })();

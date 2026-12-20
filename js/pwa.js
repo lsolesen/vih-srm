@@ -3,7 +3,7 @@
   var el = window.SRM.utils.el;
 
   function initPWA(opts) {
-    var CURRENT_VERSION = (opts && opts.appVersion) || '9.18.0';
+    var CURRENT_VERSION = (opts && opts.appVersion) || '9.19.0';
     var isRecordingFn = (opts && opts.isRecording) || function () { return false; };
     var stopAndSaveFn = (opts && opts.stopAndSave) || async function () {};
 
