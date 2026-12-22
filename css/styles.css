@@ -1381,3 +1381,13 @@ canvas#detailWingateCanvas {
   border-radius: 6px;
   display: block;
 }
+
+/* v9.20 Fixed-width tabular Hz badge so topbar never shifts between 13,0 and 12,9 Hz */
+#hzBadge,
+#qcHz {
+  font-variant-numeric: tabular-nums;
+}
+#hzBadge {
+  min-width: 68px;
+  text-align: center;
+}

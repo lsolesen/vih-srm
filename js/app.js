@@ -282,13 +282,15 @@
     while (state.hzTimestamps.length > 0 && state.hzTimestamps[0] < now - 2000) {
       state.hzTimestamps.shift();
     }
-    state.sampleHz = state.hzTimestamps.length > 1
-      ? Number(((state.hzTimestamps.length - 1) / ((now - state.hzTimestamps[0]) / 1000)).toFixed(1))
+    var rawHz = state.hzTimestamps.length > 1
+      ? ((state.hzTimestamps.length - 1) / ((now - state.hzTimestamps[0]) / 1000))
       : 0;
-    el('qcHz').textContent = state.sampleHz + ' Hz';
+    state.sampleHz = Number(rawHz.toFixed(1));
+    var hzFormatted = rawHz.toFixed(1).replace('.', ',') + ' Hz';
+    el('qcHz').textContent = hzFormatted;
     if (state.connected) {
       el('hzBadge').style.display = 'inline-block';
-      el('hzBadge').textContent = state.sampleHz + ' Hz';
+      el('hzBadge').textContent = hzFormatted;
     }
 
     state.wattsRaw = Math.round(wattsFloat);
@@ -449,7 +451,7 @@
     } else {
       badge.className = 'badge badge-ok';
       badge.textContent = 'OK';
-      el('qcShortText').textContent = 'Målinger stabile (' + state.sampleHz + ' Hz)';
+      el('qcShortText').textContent = 'Målinger stabile (' + hzFormatted + ')';
     }
 
     // Under Sprint/All-Out med Auto-Start gemmes KUN de nødvendige sprint-data (+ 1.2s pre-buffer før antrit), ikke lange hvilepauser!
@@ -1100,17 +1102,17 @@
 
   function predictSteadyWatts(brakeVal, rpm, ratio) {
     var b = Math.max(0, Number(brakeVal) || 0);
-    var r = ratio || state.flyPerCadRatio || 116.0; // Standard ~Gear 12 (F/RPM ≈ 116)
+    var r = ratio || state.flyPerCadRatio || 124.0; // Standard ~Gear 12-13
     var fly = rpm * r;
-    if (b <= 0) return Math.round(22.8 * Math.pow(fly / 8000, 1.2));
-    return Math.round(22.8 + 118.273 * Math.pow(b / 2000, 1.467) * Math.pow(fly / 8000, 1.416));
+    if (b <= 0) return Math.round(25.6 * Math.pow(fly / 8000, 1.2));
+    return Math.round(25.64 + 115.434 * Math.pow(b / 2000, 1.503) * Math.pow(fly / 8000, 1.375));
   }
 
   function solveBrakeForTargetWatts(targetW, rpm, ratio) {
-    var r = ratio || state.flyPerCadRatio || 116.0;
+    var r = ratio || state.flyPerCadRatio || 124.0;
     var fNorm = Math.max(0.55, (rpm * r) / 8000);
-    var netW = Math.max(12, targetW - 22.8);
-    var rawB = 2000 * Math.pow(netW / (118.273 * Math.pow(fNorm, 1.416)), 1 / 1.467);
+    var netW = Math.max(12, targetW - 25.64);
+    var rawB = 2000 * Math.pow(netW / (115.434 * Math.pow(fNorm, 1.375)), 1 / 1.503);
     return Math.max(500, Math.min(3950, Math.round(rawB / 25) * 25));
   }
 
@@ -2633,7 +2635,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.19.0',
+      appVersion: '9.20.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });

@@ -387,18 +387,21 @@
               state.smoothFly = effFly;
             } else {
               var flyJumpRatio = Math.abs(effFly - state.smoothFly) / Math.max(2000, state.smoothFly);
-              var alphaFly = flyJumpRatio > 0.06 ? 0.50 : 0.16;
+              var alphaFly = flyJumpRatio > 0.06 ? 0.50 : 0.18;
               state.smoothFly = state.smoothFly * (1 - alphaFly) + effFly * alphaFly;
             }
 
-            // 1. 15-punkts 2D kalibreret hvirvelstrøms-model baseret direkte på svinghjulshastighed F (uafhængig af Rohloff-gear!):
-            //    W = 22.8 + 118.273 * (B / 2000)^1.467 * (F / 8000)^1.416
+            // 1. 21-punkts tvær-gears hvirvelstrøms-model (dækker F = 6.650..12.400 på tværs af Rohloff-gear 9..14):
+            //    W = 25.64 + 115.434 * (B / 2000)^1.503 * (F / 8000)^1.375
             //    Under spin-up (<68 RPM) bruges mindst 72 RPM * aktivt gear-forhold som gulv, så bremsen aldrig klodser i starten.
-            var gearFloorFly = Math.max(6200, 72 * (state.flyPerCadRatio || 98.0));
+            var gearFloorFly = Math.max(6200, 72 * (state.flyPerCadRatio || 116.0));
             var spinupFloorFly = cad < 68 ? Math.max(state.smoothFly, gearFloorFly) : state.smoothFly;
-            var fNormSmooth = Math.max(0.55, Math.min(2.10, spinupFloorFly / 8000));
-            var netTargetW = Math.max(6, state.targetWatts - 22.8);
-            var bFeedforward = 2000 * Math.pow(netTargetW / (118.273 * Math.pow(fNormSmooth, 1.416)), 1 / 1.467);
+            var fNormSmooth = Math.max(0.55, Math.min(2.15, spinupFloorFly / 8000));
+            var netTargetW = Math.max(6, state.targetWatts - 25.64);
+            var bFeedforward = 2000 * Math.pow(netTargetW / (115.434 * Math.pow(fNormSmooth, 1.375)), 1 / 1.503);
+
+            // Lokal bremse-følsomhed (dB/dW ≈ 7..11 bremseenheder pr. Watt) gør indsvingning lige hurtig i både lave og høje gear
+            var dBdW = Math.max(4.5, Math.min(14.0, bFeedforward / (1.503 * Math.max(25, netTargetW))));
 
             // Blødt kadence-loft under spin-up (op til 64 RPM) så svinghjulet kommer let i gang i alle gear
             var maxAllowedBrake = cad < 64
@@ -414,28 +417,29 @@
               state.ergSpinupTicks = 0;
               state._ergCrankHist = [];
               state._ergCadShiftTicks = 0;
+              state._ergShockTicks = 0;
+              state._ergMicroTicks = 0;
               state.lastErgFly = effFly;
               state.lastErgCad = cad;
               state.lastErgUpdateMs = nowMs;
-              var nominalStartFly = Math.max(7200, 84 * (state.flyPerCadRatio || 98.0));
-              var bNominalStart = 2000 * Math.pow(netTargetW / (118.273 * Math.pow(nominalStartFly / 8000, 1.416)), 1 / 1.467);
-              state.brakeLevel = Math.round(Math.max(350, Math.min(maxAllowedBrake, bNominalStart * 0.80)));
+              var nominalStartFly = Math.max(7200, 84 * (state.flyPerCadRatio || 116.0));
+              var bNominalStart = 2000 * Math.pow(netTargetW / (115.434 * Math.pow(nominalStartFly / 8000, 1.375)), 1 / 1.503);
+              state.brakeLevel = Math.round(Math.max(350, Math.min(maxAllowedBrake, bNominalStart * 0.82)));
               state._ergTargetBrake = state.brakeLevel;
               state.brakeIsIdle = false;
             }
 
-            // 2. Opdatér KUN ved ny reel 1 Hz SRM-pedalmåling (med Kadence-Anker så modstanden ikke hopper op og ned)
+            // 2. Opdatér KUN ved ny reel ~1 Hz SRM-pedalmåling (med Anti-Windup & stødfri Kadence-Anker)
             if (hasCrankPacket && state.raw13a > 0) {
               state.ergSpinupTicks = (state.ergSpinupTicks || 0) + 1;
               var dtSec = Math.max(0.45, Math.min(3.0, (nowMs - (state.lastErgUpdateMs || nowMs)) / 1000));
               var dFlyPerSec = (effFly - (state.lastErgFly || effFly)) / dtSec;
 
-              // Kompensér for svinghjulets inerti ved acceleration/deceleration
-              var fNormInst = Math.max(0.50, Math.min(2.10, effFly / 8000));
-              var pAccelEst = Math.max(-45, Math.min(45, 24.0 * fNormInst * (dFlyPerSec / 100)));
-              var steadyEquivWatts = watts - 0.70 * pAccelEst;
+              // Fuld inerti-kompensation (±75 W) så hurtig spin-up i højt Rohloff-gear (F > 10.000) ikke forveksles med for høj magnetbremse
+              var fNormInst = Math.max(0.50, Math.min(2.15, effFly / 8000));
+              var pAccelEst = Math.max(-75, Math.min(75, 28.0 * fNormInst * (dFlyPerSec / 100)));
+              var steadyEquivWatts = watts - 0.72 * pAccelEst;
 
-              // 4-målingers (~4 sek) glidende vindue til Kadence-Anker, så 1-sekunds pedalvariation ikke udløser bremsehop
               if (!state._ergCrankHist) state._ergCrankHist = [];
               state._ergCrankHist.push({ w: steadyEquivWatts, rawW: watts, cad: cad, fly: effFly });
               if (state._ergCrankHist.length > 5) state._ergCrankHist.shift();
@@ -457,38 +461,55 @@
 
               var errSteady = state.targetWatts - steadyEquivWatts;
               var errAvg4 = state.targetWatts - avgW4;
-              var deadbandW = Math.max(4.5, state.targetWatts * 0.032); // ±3.2% (min ±4.5 W)
+              var deadbandW = Math.max(4.0, state.targetWatts * 0.028); // ±2.8% (min ±4.0 W)
 
               if (state.ergLockedBrake > 0 && state.ergAnchorCad > 0) {
                 var driftFromAnchorCad = Math.abs(cad - state.ergAnchorCad);
-                var bigRawShock = Math.abs(state.targetWatts - watts) > Math.max(28, state.targetWatts * 0.18);
+                var rawDevW = Math.abs(state.targetWatts - watts);
+                var hugeShock = rawDevW > Math.max(48, state.targetWatts * 0.30);
 
-                if (driftFromAnchorCad > 4.0) {
+                if (driftFromAnchorCad > 3.8) {
                   state._ergCadShiftTicks = (state._ergCadShiftTicks || 0) + 1;
                 } else {
                   state._ergCadShiftTicks = 0;
                 }
 
-                // Slip kun Kadence-Anker hvis rytteren bevidst skifter kadence (>4 RPM i 2s) eller effekten driver markant væk
-                if (state._ergCadShiftTicks >= 2 || Math.abs(errAvg4) > Math.max(12, deadbandW * 2.4) || bigRawShock) {
+                // Kræv 2 på hinanden følgende pedalmålinger for rå watt-afvigelse (>16%), så ét enkelt ujævnt tråd ALDRIG river låsen op!
+                if (rawDevW > Math.max(25, state.targetWatts * 0.16)) {
+                  state._ergShockTicks = (state._ergShockTicks || 0) + 1;
+                } else {
+                  state._ergShockTicks = 0;
+                }
+
+                if (state._ergCadShiftTicks >= 2 || state._ergShockTicks >= 2 || hugeShock || Math.abs(errAvg4) > Math.max(10.5, deadbandW * 2.3)) {
+                  // Stødfri (bumpless) oplåsning: synkronisér ergITrim til den aktuelle låste bremse, så bremsen ALDRIG dykker brat!
+                  state.ergITrim = Math.max(-750, Math.min(700, Math.round(state.ergLockedBrake - bFeedforward)));
                   state.ergLockedBrake = 0;
                   state.ergAnchorCad = 0;
                   state.ergAnchorFly = 0;
                   state.ergSteadyCount = 0;
                   state._ergCadShiftTicks = 0;
-                } else if (hist.length >= 4 && Math.abs(errAvg4) > Math.max(4.0, state.targetWatts * 0.022)) {
-                  // Ultrablid mikro-trim (±1..3 enheder) inden for kadence-ankeret så snittet bliver snorlige uden mærkbare hop
-                  var microStep = Math.max(-3, Math.min(3, Math.round(errAvg4 * 0.25)));
-                  if (microStep !== 0) {
-                    state.ergLockedBrake = Math.max(250, Math.min(maxAllowedBrake, state.ergLockedBrake + microStep));
-                    state.ergITrim = Math.max(-750, Math.min(700, (state.ergITrim || 0) + microStep));
+                  state._ergShockTicks = 0;
+                  state._ergMicroTicks = 0;
+                } else if (hist.length >= 4 && Math.abs(errAvg4) > Math.max(2.2, state.targetWatts * 0.015)) {
+                  // Præcis mikro-trim hver 2. pedalmåling trækker effekten helt ind på målwatt (kompenserer magnetisk hysterese & varme)
+                  state._ergMicroTicks = (state._ergMicroTicks || 0) + 1;
+                  if (state._ergMicroTicks >= 2) {
+                    state._ergMicroTicks = 0;
+                    var microStep = Math.max(-6, Math.min(6, Math.round(errAvg4 * dBdW * 0.22)));
+                    if (microStep !== 0) {
+                      state.ergLockedBrake = Math.max(250, Math.min(maxAllowedBrake, state.ergLockedBrake + microStep));
+                      state.ergITrim = Math.max(-750, Math.min(700, Math.round(state.ergLockedBrake - bFeedforward)));
+                    }
                   }
+                } else {
+                  state._ergMicroTicks = 0;
                 }
               }
 
               if (!state.ergLockedBrake) {
-                var readyToAnchor = (cad >= 60) && (nWin >= 3) && (Math.abs(errAvg4) <= deadbandW) &&
-                  (Math.abs(errSteady) <= deadbandW * 1.75) && (cadSpan4 <= 2.6);
+                var readyToAnchor = (cad >= 62) && (nWin >= 3) && (Math.abs(errAvg4) <= deadbandW) &&
+                  (Math.abs(errSteady) <= deadbandW * 1.75) && (cadSpan4 <= 2.4);
 
                 if (readyToAnchor) {
                   state.ergSteadyCount = (state.ergSteadyCount || 0) + 1;
@@ -496,16 +517,24 @@
                     state.ergLockedBrake = state.brakeLevel;
                     state.ergAnchorCad = Math.round(avgCad4 * 10) / 10;
                     state.ergAnchorFly = Math.round(avgFly4);
+                    state.ergITrim = Math.max(-750, Math.min(700, Math.round(state.ergLockedBrake - bFeedforward)));
                     state._ergCadShiftTicks = 0;
+                    state._ergShockTicks = 0;
+                    state._ergMicroTicks = 0;
                   }
                 } else {
                   state.ergSteadyCount = 0;
-                  if (cad >= 58 || errSteady < 0) {
-                    // Brug dæmpet blanding af 4s-snit og nuværende måling så regulatoren ikke overreagerer på ét pedaltråd
-                    var ctrlErr = Math.abs(errSteady) > 22 ? errSteady : (0.55 * errAvg4 + 0.45 * errSteady);
-                    var kiGain = ctrlErr < -18 ? 1.85 : 1.35;
-                    var kiStep = Math.max(-85, Math.min(58, ctrlErr * kiGain));
+                  var ctrlErr = 0.62 * errAvg4 + 0.38 * errSteady;
+                  // Striks Anti-Windup: opbyg ALDRIG positiv I-trim mens bremsen er loft-begrænset under spin-up eller allerede slewer maks opad
+                  var unclampedDes = bFeedforward + (state.ergITrim || 0);
+                  var upSaturated = (cad < 65) || (unclampedDes >= maxAllowedBrake - 5) || ((unclampedDes - state.brakeLevel) > 65);
+                  if (ctrlErr < 0 || !upSaturated) {
+                    var gainFrac = ctrlErr < -12 ? 0.36 : 0.28;
+                    var kiStep = Math.max(-95, Math.min(68, ctrlErr * dBdW * gainFrac));
                     state.ergITrim = Math.max(-750, Math.min(700, (state.ergITrim || 0) + kiStep));
+                    if (state.ergSpinupTicks <= 8 && cad < 68) {
+                      state.ergITrim = Math.min(75, state.ergITrim);
+                    }
                   }
                 }
               }
@@ -525,14 +554,14 @@
               var deltaB = desiredBrake - state.brakeLevel;
               var rawErrW = state.targetWatts - watts;
 
-              var maxSlewUp = rawErrW > 30 ? 80 : 42;
-              var maxSlewDown = rawErrW < -25 ? 140 : (rawErrW < -12 ? 85 : 48);
+              var maxSlewUp = rawErrW > 25 ? 85 : 54;
+              var maxSlewDown = rawErrW < -25 ? 140 : (rawErrW < -12 ? 88 : 52);
               var maxSlew = deltaB < 0 ? maxSlewDown : maxSlewUp;
-              var glideFrac = Math.abs(rawErrW) > 18 ? 0.65 : 0.42;
+              var glideFrac = Math.abs(rawErrW) > 15 ? 0.66 : 0.50;
 
               if (Math.abs(deltaB) > maxSlew) {
                 state.brakeLevel = Math.round(state.brakeLevel + (deltaB > 0 ? maxSlew : -maxSlew));
-              } else if (Math.abs(deltaB) >= 3) {
+              } else if (Math.abs(deltaB) >= 2) {
                 state.brakeLevel = Math.round(state.brakeLevel + glideFrac * deltaB);
               }
               el('mBrakeSub').textContent = cad < 64 ? 'Blød opstart' : 'ERG tilpasser...';
@@ -659,7 +688,7 @@
           } else {
             cad = 94 + Math.sin(sec * 0.3) * 3;
             var fSim5 = cad * 116;
-            w = (22.8 + 118.273 * Math.pow(Math.max(200, simB) / 2000, 1.467) * Math.pow(fSim5 / 8000, 1.416)) + Math.sin(sec * 0.5) * 8;
+            w = (25.64 + 115.434 * Math.pow(Math.max(200, simB) / 2000, 1.503) * Math.pow(fSim5 / 8000, 1.375)) + Math.sin(sec * 0.5) * 8;
           }
         } else if (state.perfActive && state.perfPhase === 'ARMED') {
           var waitS = (Date.now() - (state.perfArmedSinceMs || Date.now())) / 1000;
@@ -681,7 +710,7 @@
         state.brakeLevel = freeB;
         var simFlyFree = cad * 116;
         w = freeB > 0
-          ? (22.8 + 118.273 * Math.pow(freeB / 2000, 1.467) * Math.pow(simFlyFree / 8000, 1.416) + (Math.random() - 0.5) * 6)
+          ? (25.64 + 115.434 * Math.pow(freeB / 2000, 1.503) * Math.pow(simFlyFree / 8000, 1.375) + (Math.random() - 0.5) * 6)
           : (28 + Math.random() * 10);
       }
 
