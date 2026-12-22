@@ -530,41 +530,89 @@
   }
 
 
-  function drawWingateAnalysisChart(targetCanvas, record, forceLight) {
+  var OVERLAY_COLORS = ['#38bdf8', '#c084fc', '#f59e0b', '#fb7185', '#2dd4bf', '#a3e635'];
+
+  function extractSprintPtsWithLeadIn(grpSamples, nominalDur) {
+    if (!grpSamples || grpSamples.length === 0) return [];
+    var t0Ms = 0;
+    var hasSes = false;
+    for (var i = 0; i < grpSamples.length; i++) {
+      var ses = grpSamples[i].step_elapsed_s;
+      if (ses !== '' && ses !== undefined && ses !== null && !isNaN(Number(ses))) {
+        hasSes = true;
+        if (Number(ses) >= -0.02) {
+          t0Ms = Number(grpSamples[i].timestamp_ms) - Number(ses) * 1000;
+          break;
+        }
+      }
+    }
+    if (!t0Ms) t0Ms = Number(grpSamples[0].timestamp_ms) || 0;
+
+    var pts = [];
+    var peakSeen = 0;
+    for (var p = 0; p < grpSamples.length; p++) {
+      var sp = grpSamples[p];
+      var sesVal = sp.step_elapsed_s;
+      var tSec = (hasSes && sesVal !== '' && sesVal !== undefined && !isNaN(Number(sesVal)))
+        ? Number(sesVal)
+        : (t0Ms > 0 ? ((Number(sp.timestamp_ms) - t0Ms) / 1000) : (Number(sp.elapsed_s) || 0));
+      if (tSec < -0.85) continue;
+      var pw = Math.max(0, Number(sp.watts) || 0);
+      var pc = Math.max(0, Number(sp.cadence_est) || 0);
+      if (tSec >= 0 && pw > peakSeen) peakSeen = pw;
+      if (nominalDur > 0 && tSec > nominalDur + 0.05) {
+        if (tSec > nominalDur + 1.25) break;
+        if (peakSeen > 0 && pw < peakSeen * 0.42) break;
+      }
+      pts.push({ t: tSec, w: pw, c: pc });
+    }
+    return pts;
+  }
+
+  function drawWingateAnalysisChart(targetCanvas, record, forceLight, viewOpts) {
     if (!targetCanvas || !record || !record.samples || record.samples.length < 3) return false;
     var tType = record.testType || (record.summary && record.summary.testType) || '';
     if (tType !== 'WINGATE_30' && tType !== 'PEAK_6S') return false;
 
+    var weight = Number(record.athleteWeight) || 75;
     var summary = record.summary || window.SRM.metrics.computeProtocolSummary(
       record.samples,
-      { testType: tType, athleteWeight: record.athleteWeight || 75 }
+      { testType: tType, athleteWeight: weight }
     );
 
     var allS = record.samples;
     var stGroups = {};
     var stKeys = [];
     for (var i = 0; i < allS.length; i++) {
-      var ses = allS[i].step_elapsed_s;
-      if (ses !== '' && ses !== undefined && ses !== null && Number(ses) < -0.08) continue;
       var sk = String(allS[i].stage || '1');
       if (!stGroups[sk]) { stGroups[sk] = []; stKeys.push(sk); }
       stGroups[sk].push(allS[i]);
     }
-    var chosen = allS;
-    var chosenStageLabel = '';
-    if (stKeys.length >= 1) {
-      var bestPk = -1;
-      for (var k = 0; k < stKeys.length; k++) {
-        var grp = stGroups[stKeys[k]];
-        var gPk = maxInList(grp, function (x) { return Number(x.watts) || 0; });
-        if (gPk > bestPk && grp.length >= 3) {
-          bestPk = gPk;
-          chosen = grp;
-          chosenStageLabel = stKeys.length > 1 ? (' (Bedste: Sprint #' + stKeys[k] + ')') : '';
-        }
+    stKeys.sort(function (a, b) { return (Number(a) || 0) - (Number(b) || 0); });
+
+    var focusMode = (viewOpts && viewOpts.stageMode) ? String(viewOpts.stageMode) : 'BEST';
+    var isOverlay = (focusMode === 'OVERLAY' && stKeys.length > 1);
+
+    var bestKey = stKeys[0] || '1';
+    var bestPk = -1;
+    for (var k = 0; k < stKeys.length; k++) {
+      var grpK = stGroups[stKeys[k]];
+      var gPk = maxInList(grpK, function (x) { return Number(x.watts) || 0; });
+      if (gPk > bestPk && grpK.length >= 3) {
+        bestPk = gPk;
+        bestKey = stKeys[k];
       }
     }
-    if (chosen.length < 3) chosen = allS;
+
+    var activeKey = (!isOverlay && focusMode !== 'BEST' && stGroups[focusMode]) ? focusMode : bestKey;
+    var chosen = stGroups[activeKey] || allS;
+    var chosenStageLabel = stKeys.length > 1
+      ? (isOverlay ? ' (Overlay)' : (' (Sprint #' + activeKey + (activeKey === bestKey ? ' ★' : '') + ')'))
+      : '';
+
+    var stageProf = (window.SRM.metrics.computeSingleSprintProfile && chosen.length >= 3)
+      ? window.SRM.metrics.computeSingleSprintProfile(chosen, tType, weight)
+      : summary;
 
     var surf = prepareCanvas(targetCanvas, 1140, 260);
     var c = surf.ctx, w = surf.w, h = surf.h;
@@ -586,23 +634,48 @@
       c.fillRect(0, 0, w, h);
     }
 
-    var t0Ms = Number(chosen[0].timestamp_ms) || 0;
-    var pts = [];
-    var peakPt = { t: 0, w: 0, c: 0 };
+    var nominalDur = tType === 'WINGATE_30' ? 30 : 6;
+    var seriesList = [];
+    var minT = 0;
+    var maxT = nominalDur;
+    var globalPeakW = 300;
     var maxCad = 100;
-    for (var p = 0; p < chosen.length; p++) {
-      var sp = chosen[p];
-      var tSec = t0Ms > 0 ? Math.max(0, (Number(sp.timestamp_ms) - t0Ms) / 1000) : Math.max(0, Number(sp.step_elapsed_s) || Number(sp.elapsed_s) || 0);
-      var pw = Math.max(0, Number(sp.watts) || 0);
-      var pc = Math.max(0, Number(sp.cadence_est) || 0);
-      pts.push({ t: tSec, w: pw, c: pc });
-      if (pw > peakPt.w) peakPt = { t: tSec, w: pw, c: pc };
-      if (pc > maxCad) maxCad = pc;
+
+    if (isOverlay) {
+      for (var ok = 0; ok < stKeys.length; ok++) {
+        var oKey = stKeys[ok];
+        var oPts = extractSprintPtsWithLeadIn(stGroups[oKey], nominalDur);
+        if (oPts.length < 2) continue;
+        var oPk = { t: 0, w: 0, c: 0 };
+        for (var op = 0; op < oPts.length; op++) {
+          if (oPts[op].t < minT) minT = oPts[op].t;
+          if (oPts[op].t > maxT) maxT = oPts[op].t;
+          if (oPts[op].t >= -0.05 && oPts[op].w > oPk.w) oPk = oPts[op];
+          if (oPts[op].w > globalPeakW) globalPeakW = oPts[op].w;
+          if (oPts[op].c > maxCad) maxCad = oPts[op].c;
+        }
+        seriesList.push({ key: oKey, pts: oPts, peak: oPk, color: OVERLAY_COLORS[ok % OVERLAY_COLORS.length] });
+      }
+    } else {
+      var pts = extractSprintPtsWithLeadIn(chosen, nominalDur);
+      if (pts.length < 2) return false;
+      var peakPt = { t: 0, w: 0, c: 0 };
+      for (var p2 = 0; p2 < pts.length; p2++) {
+        if (pts[p2].t < minT) minT = pts[p2].t;
+        if (pts[p2].t > maxT) maxT = pts[p2].t;
+        if (pts[p2].t >= -0.05 && pts[p2].w > peakPt.w) peakPt = pts[p2];
+        if (pts[p2].w > globalPeakW) globalPeakW = pts[p2].w;
+        if (pts[p2].c > maxCad) maxCad = pts[p2].c;
+      }
+      seriesList.push({ key: activeKey, pts: pts, peak: peakPt, color: pal.watt });
     }
 
-    var nominalDur = tType === 'WINGATE_30' ? 30 : 6;
-    var maxT = Math.max(nominalDur, pts[pts.length - 1].t || nominalDur);
-    var maxW = Math.max(300, peakPt.w * 1.18);
+    if (seriesList.length === 0) return false;
+    minT = Math.min(0, Math.max(-0.85, minT));
+    maxT = Math.max(nominalDur, Math.min(nominalDur + 1.15, maxT));
+    var spanT = Math.max(1, maxT - minT);
+
+    var maxW = Math.max(300, globalPeakW * 1.18);
     var minCadAxis = 40;
     var maxCadAxis = Math.max(150, Math.ceil((maxCad + 12) / 20) * 20);
 
@@ -610,11 +683,22 @@
     var plotW = Math.max(120, w - padL - padR);
     var plotH = Math.max(80, h - padT - padB);
 
-    function xForT(tVal) { return padL + Math.max(0, Math.min(1, tVal / maxT)) * plotW; }
+    function xForT(tVal) { return padL + Math.max(0, Math.min(1, (tVal - minT) / spanT)) * plotW; }
     function yForW(wVal) { return padT + plotH - Math.max(0, Math.min(1, wVal / maxW)) * plotH; }
     function yForCad(cVal) {
       var norm = (cVal - minCadAxis) / Math.max(20, maxCadAxis - minCadAxis);
       return padT + plotH - Math.max(0, Math.min(1, norm)) * plotH;
+    }
+
+    if (minT < -0.08) {
+      var xZero = xForT(0);
+      c.fillStyle = forceLight ? 'rgba(100, 116, 139, 0.08)' : 'rgba(148, 163, 184, 0.07)';
+      c.fillRect(padL, padT, Math.max(0, xZero - padL), plotH);
+      c.save();
+      c.strokeStyle = forceLight ? 'rgba(15, 23, 42, 0.35)' : 'rgba(248, 250, 252, 0.35)';
+      if (c.setLineDash) c.setLineDash([4, 3]);
+      c.beginPath(); c.moveTo(xZero, padT); c.lineTo(xZero, padT + plotH); c.stroke();
+      c.restore();
     }
 
     c.lineWidth = 1;
@@ -646,9 +730,9 @@
       c.fillText(tx + 's', xx, h - 8);
     }
 
-    if (summary.timeBins && summary.timeBins.length > 0) {
-      for (var b = 0; b < summary.timeBins.length; b++) {
-        var bin = summary.timeBins[b];
+    if (!isOverlay && stageProf.timeBins && stageProf.timeBins.length > 0) {
+      for (var b = 0; b < stageProf.timeBins.length; b++) {
+        var bin = stageProf.timeBins[b];
         var bx0 = xForT(bin.startS) + 2;
         var bx1 = xForT(Math.min(maxT, bin.endS)) - 2;
         var bw = Math.max(6, bx1 - bx0);
@@ -670,14 +754,14 @@
       }
     }
 
-    var meanVal = summary.meanWatts || 0;
-    if (meanVal > 0) {
+    var meanVal = stageProf.meanWatts || summary.meanWatts || 0;
+    if (!isOverlay && meanVal > 0) {
       var yMean = yForW(meanVal);
       c.save();
       c.strokeStyle = forceLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.55)';
       if (c.setLineDash) c.setLineDash([6, 5]);
       c.lineWidth = 1.4;
-      c.beginPath(); c.moveTo(padL, yMean); c.lineTo(padL + plotW, yMean); c.stroke();
+      c.beginPath(); c.moveTo(xForT(0), yMean); c.lineTo(padL + plotW, yMean); c.stroke();
       c.restore();
 
       c.fillStyle = pal.text;
@@ -686,46 +770,54 @@
       c.fillText((tType === 'WINGATE_30' ? '30s Gns: ' : '6s Gns: ') + Math.round(meanVal) + ' W', padL + plotW - 6, Math.max(padT + 12, yMean - 5));
     }
 
-    var grad = c.createLinearGradient(0, padT, 0, padT + plotH);
-    grad.addColorStop(0, forceLight ? 'rgba(2, 132, 199, 0.28)' : 'rgba(56, 189, 248, 0.30)');
-    grad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+    for (var sIdx = 0; sIdx < seriesList.length; sIdx++) {
+      var ser = seriesList[sIdx];
+      var sPts = ser.pts;
+      if (!isOverlay) {
+        var grad = c.createLinearGradient(0, padT, 0, padT + plotH);
+        grad.addColorStop(0, forceLight ? 'rgba(2, 132, 199, 0.28)' : 'rgba(56, 189, 248, 0.30)');
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+        c.beginPath();
+        c.moveTo(xForT(sPts[0].t), padT + plotH);
+        for (var m = 0; m < sPts.length; m++) c.lineTo(xForT(sPts[m].t), yForW(sPts[m].w));
+        c.lineTo(xForT(sPts[sPts.length - 1].t), padT + plotH);
+        c.closePath();
+        c.fillStyle = grad;
+        c.fill();
+      }
 
-    c.beginPath();
-    c.moveTo(xForT(pts[0].t), padT + plotH);
-    for (var m = 0; m < pts.length; m++) {
-      c.lineTo(xForT(pts[m].t), yForW(pts[m].w));
+      c.strokeStyle = ser.color;
+      c.lineWidth = isOverlay ? 2.4 : 2.6;
+      c.lineJoin = 'round';
+      c.beginPath();
+      for (var m2 = 0; m2 < sPts.length; m2++) {
+        var xw = xForT(sPts[m2].t);
+        var yw = yForW(sPts[m2].w);
+        if (m2 === 0) c.moveTo(xw, yw); else c.lineTo(xw, yw);
+      }
+      c.stroke();
+
+      c.save();
+      c.strokeStyle = isOverlay ? ser.color : pal.cad;
+      if (isOverlay && c.setLineDash) c.setLineDash([4, 4]);
+      c.globalAlpha = isOverlay ? 0.65 : 1.0;
+      c.lineWidth = isOverlay ? 1.5 : 2.0;
+      c.beginPath();
+      for (var ci = 0; ci < sPts.length; ci++) {
+        var xc = xForT(sPts[ci].t);
+        var yc = yForCad(sPts[ci].c);
+        if (ci === 0) c.moveTo(xc, yc); else c.lineTo(xc, yc);
+      }
+      c.stroke();
+      c.restore();
     }
-    c.lineTo(xForT(pts[pts.length - 1].t), padT + plotH);
-    c.closePath();
-    c.fillStyle = grad;
-    c.fill();
 
-    c.strokeStyle = pal.watt;
-    c.lineWidth = 2.6;
-    c.lineJoin = 'round';
-    c.beginPath();
-    for (var m2 = 0; m2 < pts.length; m2++) {
-      var xw = xForT(pts[m2].t);
-      var yw = yForW(pts[m2].w);
-      if (m2 === 0) c.moveTo(xw, yw); else c.lineTo(xw, yw);
-    }
-    c.stroke();
-
-    c.strokeStyle = pal.cad;
-    c.lineWidth = 2.0;
-    c.beginPath();
-    for (var ci = 0; ci < pts.length; ci++) {
-      var xc = xForT(pts[ci].t);
-      var yc = yForCad(pts[ci].c);
-      if (ci === 0) c.moveTo(xc, yc); else c.lineTo(xc, yc);
-    }
-    c.stroke();
-
-    if (tType === 'WINGATE_30' && summary.wingatePeak5s > 0 && summary.wingateMin5s > 0) {
-      var tPeakSlope = Math.max(1.5, Math.min(8, peakPt.t || 2.5));
-      var tEndSlope = Math.max(tPeakSlope + 5, maxT - 2.5);
-      var xF1 = xForT(tPeakSlope), yF1 = yForW(summary.wingatePeak5s);
-      var xF2 = xForT(tEndSlope), yF2 = yForW(summary.wingateMin5s);
+    if (!isOverlay && tType === 'WINGATE_30' && stageProf.wingatePeak5s > 0 && stageProf.wingateMin5s > 0) {
+      var singlePk = seriesList[0].peak;
+      var tPeakSlope = Math.max(1.5, Math.min(8, singlePk.t || 2.5));
+      var tEndSlope = Math.max(tPeakSlope + 5, nominalDur - 2.5);
+      var xF1 = xForT(tPeakSlope), yF1 = yForW(stageProf.wingatePeak5s);
+      var xF2 = xForT(tEndSlope), yF2 = yForW(stageProf.wingateMin5s);
 
       c.save();
       c.strokeStyle = '#f59e0b';
@@ -737,8 +829,8 @@
       c.fillStyle = '#f59e0b';
       c.beginPath(); c.arc(xF2, yF2, 4.5, 0, Math.PI * 2); c.fill();
 
-      var fiText = 'Fatigue Index: ' + summary.fatigueIndexPct + '% (−' + (summary.powerDropW || Math.round(summary.wingatePeak5s - summary.wingateMin5s)) + ' W' +
-        (summary.fatigueRateWs ? (' • −' + summary.fatigueRateWs + ' W/s') : '') + ')';
+      var fiText = 'Fatigue Index: ' + stageProf.fatigueIndexPct + '% (−' + (stageProf.powerDropW || Math.round(stageProf.wingatePeak5s - stageProf.wingateMin5s)) + ' W' +
+        (stageProf.fatigueRateWs ? (' • −' + stageProf.fatigueRateWs + ' W/s') : '') + ')';
       c.font = '800 11.5px system-ui, sans-serif';
       var fiW = c.measureText(fiText).width + 16;
       var fiX = Math.min(padL + plotW - fiW - 6, Math.max(padL + 110, (xF1 + xF2) / 2 - fiW / 2));
@@ -754,16 +846,37 @@
       c.fillText(fiText, fiX + fiW / 2, fiY + 14.5);
     }
 
-    if (peakPt.w > 0) {
-      var xPk = xForT(peakPt.t);
-      var yPk = yForW(peakPt.w);
+    if (isOverlay) {
+      var legY = padT + 6;
+      for (var li = 0; li < seriesList.length; li++) {
+        var sItem = seriesList[li];
+        var txt = 'Sprint #' + sItem.key + ': Peak ' + Math.round(sItem.peak.w) + ' W @ ' + sItem.peak.t.toFixed(1) + 's (' + Math.round(sItem.peak.c) + ' RPM)';
+        c.font = '700 10.5px system-ui, sans-serif';
+        var tw = c.measureText(txt).width + 22;
+        var lx = padL + plotW - tw - 6;
+        c.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        c.fillRect(lx, legY, tw, 18);
+        c.strokeStyle = sItem.color;
+        c.lineWidth = 1.3;
+        c.strokeRect(lx, legY, tw, 18);
+        c.fillStyle = sItem.color;
+        c.fillRect(lx + 5, legY + 5, 8, 8);
+        c.fillStyle = '#f8fafc';
+        c.textAlign = 'left';
+        c.fillText(txt, lx + 17, legY + 13);
+        legY += 21;
+      }
+    } else if (seriesList[0].peak.w > 0) {
+      var pk0 = seriesList[0].peak;
+      var xPk = xForT(pk0.t);
+      var yPk = yForW(pk0.w);
       c.fillStyle = '#fbbf24';
       c.beginPath(); c.arc(xPk, yPk, 5, 0, Math.PI * 2); c.fill();
       c.strokeStyle = '#0f172a';
       c.lineWidth = 1.5;
       c.stroke();
 
-      var pkTxt = 'Peak: ' + Math.round(peakPt.w) + ' W @ ' + peakPt.t.toFixed(1) + 's (' + Math.round(peakPt.c) + ' RPM)' + chosenStageLabel;
+      var pkTxt = 'Peak: ' + Math.round(pk0.w) + ' W @ ' + pk0.t.toFixed(1) + 's (' + Math.round(pk0.c) + ' RPM)' + chosenStageLabel;
       c.font = '800 11px system-ui, sans-serif';
       var pkW = c.measureText(pkTxt).width + 14;
       var pkX = Math.max(padL + 4, Math.min(padL + plotW - pkW - 4, xPk + 8));
@@ -782,6 +895,92 @@
     return true;
   }
 
+  function drawComparisonOverlayChart(targetCanvas, testA, testB) {
+    if (!targetCanvas || !testA || !testB) return false;
+    var sA = testA.samples || [];
+    var sB = testB.samples || [];
+    if (sA.length < 2 && sB.length < 2) return false;
+
+    var surf = prepareCanvas(targetCanvas, 1140, 235);
+    var c = surf.ctx, w = surf.w, h = surf.h;
+    var pal = getPalette();
+    c.clearRect(0, 0, w, h);
+
+    function normSeries(samples) {
+      if (!samples || !samples.length) return [];
+      var t0 = Number(samples[0].timestamp_ms) || 0;
+      var out = [];
+      for (var i = 0; i < samples.length; i++) {
+        var t = t0 > 0 ? Math.max(0, (Number(samples[i].timestamp_ms) - t0) / 1000) : (Number(samples[i].elapsed_s) || 0);
+        out.push({ t: t, w: Math.max(0, Number(samples[i].watts) || 0), c: Math.max(0, Number(samples[i].cadence_est) || 0) });
+      }
+      return out;
+    }
+
+    var pA = normSeries(sA);
+    var pB = normSeries(sB);
+    var maxT = Math.max(5, pA.length ? pA[pA.length - 1].t : 0, pB.length ? pB[pB.length - 1].t : 0);
+    var maxW = Math.max(250,
+      maxInList(pA, function (x) { return x.w; }) * 1.15,
+      maxInList(pB, function (x) { return x.w; }) * 1.15
+    );
+
+    var padL = 50, padR = 20, padT = 24, padB = 26;
+    var plotW = Math.max(120, w - padL - padR);
+    var plotH = Math.max(80, h - padT - padB);
+
+    function xT(t) { return padL + Math.max(0, Math.min(1, t / maxT)) * plotW; }
+    function yW(v) { return padT + plotH - Math.max(0, Math.min(1, v / maxW)) * plotH; }
+
+    c.lineWidth = 1;
+    c.font = '11px system-ui, sans-serif';
+    for (var g = 0; g <= 4; g++) {
+      var frac = g / 4;
+      var gy = padT + plotH - frac * plotH;
+      c.strokeStyle = pal.gridLine;
+      c.beginPath(); c.moveTo(padL, gy); c.lineTo(padL + plotW, gy); c.stroke();
+      c.fillStyle = pal.mutedStrong;
+      c.textAlign = 'right';
+      c.fillText(Math.round(maxW * frac) + ' W', padL - 6, gy + 4);
+    }
+
+    c.textAlign = 'center';
+    for (var ti = 0; ti <= 5; ti++) {
+      var tv = (maxT / 5) * ti;
+      var gx = xT(tv);
+      c.strokeStyle = pal.gridLine;
+      c.beginPath(); c.moveTo(gx, padT); c.lineTo(gx, padT + plotH); c.stroke();
+      c.fillStyle = pal.mutedStrong;
+      c.fillText(maxT <= 90 ? (tv.toFixed(0) + 's') : formatTime(Math.round(tv)), gx, h - 7);
+    }
+
+    function strokePts(pts, col) {
+      if (pts.length < 2) return;
+      c.strokeStyle = col;
+      c.lineWidth = 2.3;
+      c.beginPath();
+      for (var i = 0; i < pts.length; i++) {
+        var xx = xT(pts[i].t), yy = yW(pts[i].w);
+        if (i === 0) c.moveTo(xx, yy); else c.lineTo(xx, yy);
+      }
+      c.stroke();
+    }
+
+    strokePts(pA, '#38bdf8');
+    strokePts(pB, '#c084fc');
+
+    c.textAlign = 'left';
+    c.font = '700 11px system-ui, sans-serif';
+    var lblA = '■ A: ' + (testA.name || 'Test A') + ' (Gns ' + testA.avgWatts + 'W / Peak ' + testA.peakWatts + 'W)';
+    var lblB = '■ B: ' + (testB.name || 'Test B') + ' (Gns ' + testB.avgWatts + 'W / Peak ' + testB.peakWatts + 'W)';
+    c.fillStyle = '#38bdf8';
+    c.fillText(lblA, padL + 6, 15);
+    var wAtxt = c.measureText(lblA).width;
+    c.fillStyle = '#c084fc';
+    c.fillText(lblB, Math.min(padL + plotW - 220, padL + 24 + wAtxt), 15);
+    return true;
+  }
+
   window.SRM.charts = {
     invalidateThemeCache: invalidateThemeCache,
     updateTargetAccuracyUI: updateTargetAccuracyUI,
@@ -789,6 +988,7 @@
     scheduleLiveChartDraw: scheduleLiveChartDraw,
     drawStepStaircase: drawStepStaircase,
     drawWorkoutProfile: drawWorkoutProfile,
-    drawWingateAnalysisChart: drawWingateAnalysisChart
+    drawWingateAnalysisChart: drawWingateAnalysisChart,
+    drawComparisonOverlayChart: drawComparisonOverlayChart
   };
 })();

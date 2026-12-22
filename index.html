@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon-64.png" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=9.20.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=9.21.0" />
 </head>
 <body>
   <div id="printArea"></div>
@@ -23,7 +23,7 @@
       <div class="topbar-left">
         <div class="brand-title">
           <img src="./icons/icon.svg" alt="SRM Lab" class="brand-logo" />
-          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.20</span></h1>
+          <h1><span id="brandTitleText">SRM Lab</span> <span style="font-size:0.75rem; color:var(--watt); font-weight:600;">v9.21</span></h1>
         </div>
         <nav class="segmented-nav">
           <button id="navLiveBtn" type="button" class="nav-btn active">Live Test</button>
@@ -52,6 +52,7 @@
         <div class="topbar-divider"></div>
 
         <div class="tool-group">
+          <button id="swapCockpitBtn" type="button" class="icon-btn cockpit-swap-btn" title="Skift placering af Styrings-kolonne på PC (Venstre ⇄ Højre)" aria-label="Skift kolonne-side">&#8644;</button>
           <button id="themeToggleBtn" type="button" class="icon-btn" title="Skift Dark / Light Mode" aria-label="Skift farvetema">&#9790;</button>
           <button id="riderModeBtn" type="button" class="icon-btn" title="Rytter-skærm / Fuldskærm (Genvej: F)" aria-label="Rytter-skærm">&#9974;</button>
           <button id="soundToggleBtn" type="button" class="icon-btn" title="Lyd-bip til/fra" aria-label="Lyd til/fra">&#128266;</button>
@@ -173,8 +174,10 @@
         </div>
       </section>
 
-      <section class="card">
-        <div class="chart-header">
+      <div class="cockpit-split">
+        <div class="cockpit-main">
+          <section class="card chart-main-card">
+            <div class="chart-header">
           <div class="row">
             <h2 style="margin:0;">Live Graf (Blå = Watt, Stiplet = Mål, Grøn = Kadence, Rød = Puls)</h2>
           </div>
@@ -210,16 +213,49 @@
           <div id="liveResultGrid" class="result-grid"></div>
           <div id="liveWingateWrap" class="wingate-chart-box" style="display: none;">
             <div class="wingate-chart-head">
-              <span id="liveWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
-              <span class="wingate-legend"><i class="lg-w"></i>Watt (15 Hz) &nbsp;<i class="lg-b"></i>5s/1s blok-gns &nbsp;<i class="lg-c"></i>Kadence (RPM) &nbsp;<i class="lg-f"></i>Fatigue Slope</span>
+              <div class="row" style="gap:0.5rem;">
+                <span id="liveWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
+                <div id="liveSprintTabs" class="sprint-focus-tabs"></div>
+              </div>
+              <span class="wingate-legend"><i class="lg-w"></i>Watt &nbsp;<i class="lg-b"></i>Blok-gns &nbsp;<i class="lg-c"></i>Kadence &nbsp;<i class="lg-f"></i>Fatigue Slope</span>
             </div>
             <canvas id="liveWingateCanvas" width="1140" height="260"></canvas>
           </div>
           <div id="liveResultStages"></div>
         </div>
       </section>
-
-      <div class="controls-grid">
+      <!-- KOMPAKT QC NEDERST -->
+      <section class="qc-card">
+        <div id="qcToggleHeader" class="qc-summary">
+          <div class="row">
+            <span style="font-weight:600; color:var(--muted);">Kvalitetskontrol (QC) &amp; Intern SRM-status:</span>
+            <span id="qcBadge" class="badge badge-ok">OK</span>
+            <span id="qcShortText" style="color:var(--muted); font-size:0.83rem;">Afventer forbindelse</span>
+          </div>
+          <span id="qcChevron" style="color:var(--muted); font-size:0.8rem;">&#9660; Detaljer</span>
+        </div>
+        <div id="qcBody" class="qc-body">
+          <div class="raw-strip">
+            <div>Pakker OK: <strong id="qcOkRate">--</strong></div>
+            <div>Sample-rate: <strong id="qcHz">-- Hz</strong></div>
+            <div>Advarsler: <strong id="qcWarnCount">0</strong></div>
+            <div>Reg 0x05 (Ubelastet): <strong id="rawLiveZo">--</strong></div>
+            <div>Reg 0x01 (Gemt ref): <strong id="rawStoredZo">--</strong></div>
+            <div>Reg 0x2F / 0x31 (Slope-kandidat): <strong id="rawSlopeRegs">--</strong></div>
+            <div>Tomgangs-watt (0x13): <strong id="rawIdle">0</strong></div>
+            <div>Rå 0x13[0..1] (Watt): <strong id="raw13a">0</strong></div>
+            <div>Rå 0x13[2..3] (Svinghjul): <strong id="raw13b">0</strong></div>
+            <div>Rå 0x14[0..1] (Kad*32): <strong id="raw14a">0</strong></div>
+            <div>Rå 0x14[2..3] (Puls*32): <strong id="raw14b">0</strong></div>
+          </div>
+          <div class="hint">
+            Read-only tjek: Appen aflæser kun cyklens kalibreringsregistre passivt (skriver aldrig til dem). Nulstil altid Zero Offset i SRMWin eller på PowerControl før test.
+          </div>
+        </div>
+      </section>
+        </div>
+        <div class="cockpit-side">
+          <div class="controls-grid">
         <section class="card">
           <h2>Styring &amp; Testprotokoller</h2>
           <div class="tabs">
@@ -245,7 +281,7 @@
               <button id="cooldownBtn" type="button" style="margin-top:1.05rem;" title="Sætter 50 W nedkøling">Nedkøl (50 W)</button>
             </div>
             <div class="hint" style="margin-top:0.2rem;">
-              Holder fast effekt i ERG-mode med 21-punkts Tvær-Gears Feedforward + <strong>Stødfri Kadence-Anker</strong> (uafhængigt af Rohloff-gear). Brug <strong>Pil Op/Ned</strong> for &plusmn;10 W.
+              Holder fast effekt i ERG-mode med 25-punkts Tvær-Gears Fysikmodel (Fri ERG vs. Trappe-profil) + <strong>Stødfri Kadence-Anker</strong> (uafhængigt af Rohloff-gear). Brug <strong>Pil Op/Ned</strong> for &plusmn;10 W.
             </div>
           </div>
 
@@ -528,16 +564,34 @@
 
           <!-- FANE 4: MANUEL BREMSE -->
           <div id="panelManual" class="tab-panel" style="display: none;">
-            <div class="field" style="margin-bottom: 0.6rem;">
-              <label>Fast bremse-modstand (0x23): <strong id="manualBrakeVal" style="color:var(--text);">1500</strong> / 4095</label>
+            <div class="row" style="justify-content: space-between; margin-bottom: 0.45rem; gap: 0.45rem;">
+              <span id="manualGearBadge" class="gear-est-pill" title="Aktivt Rohloff-gear målt fra svinghjul/kadence (F/RPM)">Gear ~12 (F/RPM 132)</span>
+              <div class="row" style="gap: 0.35rem;">
+                <label for="manualRefGear" style="font-size:0.76rem; color:var(--muted);">Forhånds-gear:</label>
+                <select id="manualRefGear" style="padding:0.22rem 0.45rem; font-size:0.78rem;" title="Vælg Rohloff-gear til watt-estimat før du træder (Auto følger live målt gear når du træder)">
+                  <option value="AUTO" selected>Auto (live F/RPM)</option>
+                  <option value="9">Gear 9 (~90)</option>
+                  <option value="10">Gear 10 (~102)</option>
+                  <option value="11">Gear 11 (~116)</option>
+                  <option value="12">Gear 12 (~132)</option>
+                  <option value="13">Gear 13 (~150)</option>
+                  <option value="14">Gear 14 (~171)</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom: 0.55rem;">
+              <div class="row" style="justify-content: space-between;">
+                <label for="manualBrakeSlider">Fast bremse (0x23): <strong id="manualBrakeVal" style="color:var(--text);">1500</strong> / 4095 <span style="color:var(--muted); font-weight:400;">(&plusmn;100 med Pil Op/Ned)</span></label>
+                <span id="manualPowerPreview" style="font-size:0.79rem; color:var(--watt); font-weight:700;">Est. @ 80 / 90 RPM: -- / -- W</span>
+              </div>
               <input id="manualBrakeSlider" type="range" min="0" max="4095" step="25" value="1500" style="width: 100%;" />
             </div>
             <div class="row">
-              <button type="button" class="presetBrakeBtn" data-val="1250">Let (~100 W / 1250)</button>
-              <button type="button" class="presetBrakeBtn" data-val="2000">Mellem (~170 W / 2000)</button>
-              <button type="button" class="presetBrakeBtn" data-val="3000">Tung (~260 W / 3000)</button>
+              <button type="button" class="presetBrakeBtn" data-val="1250" data-label="Let">Let (~133 W / 1250)</button>
+              <button type="button" class="presetBrakeBtn" data-val="2000" data-label="Mellem">Mellem (~219 W / 2000)</button>
+              <button type="button" class="presetBrakeBtn" data-val="3000" data-label="Tung">Tung (~390 W / 3000)</button>
             </div>
-            <div class="hint">Holder magnetbremsen på et fast niveau – ideelt til steady-state kontrol mod VO2-udstyr.</div>
+            <div class="hint">Holder magnetbremsen på et fast niveau – watt-estimaterne ovenfor tilpasses automatisk dit Rohloff-gear.</div>
           </div>
 
           <!-- FANE 5: FRI / OPEN (LANDEVEJS-SIMULATOR & FRI TRÆNING) -->
@@ -610,47 +664,33 @@
             <div id="recentTestsList"></div>
           </div>
         </section>
-      </div>
+          </div>
 
-      <!-- KOMPAKT QC NEDERST -->
-      <section class="qc-card">
-        <div id="qcToggleHeader" class="qc-summary">
-          <div class="row">
-            <span style="font-weight:600; color:var(--muted);">Kvalitetskontrol (QC) &amp; Intern SRM-status:</span>
-            <span id="qcBadge" class="badge badge-ok">OK</span>
-            <span id="qcShortText" style="color:var(--muted); font-size:0.83rem;">Afventer forbindelse</span>
-          </div>
-          <span id="qcChevron" style="color:var(--muted); font-size:0.8rem;">&#9660; Detaljer</span>
         </div>
-        <div id="qcBody" class="qc-body">
-          <div class="raw-strip">
-            <div>Pakker OK: <strong id="qcOkRate">--</strong></div>
-            <div>Sample-rate: <strong id="qcHz">-- Hz</strong></div>
-            <div>Advarsler: <strong id="qcWarnCount">0</strong></div>
-            <div>Reg 0x05 (Ubelastet): <strong id="rawLiveZo">--</strong></div>
-            <div>Reg 0x01 (Gemt ref): <strong id="rawStoredZo">--</strong></div>
-            <div>Reg 0x2F / 0x31 (Slope-kandidat): <strong id="rawSlopeRegs">--</strong></div>
-            <div>Tomgangs-watt (0x13): <strong id="rawIdle">0</strong></div>
-            <div>Rå 0x13[0..1] (Watt): <strong id="raw13a">0</strong></div>
-            <div>Rå 0x13[2..3] (Svinghjul): <strong id="raw13b">0</strong></div>
-            <div>Rå 0x14[0..1] (Kad*32): <strong id="raw14a">0</strong></div>
-            <div>Rå 0x14[2..3] (Puls*32): <strong id="raw14b">0</strong></div>
-          </div>
-          <div class="hint">
-            Read-only tjek: Appen aflæser kun cyklens kalibreringsregistre passivt (skriver aldrig til dem). Nulstil altid Zero Offset i SRMWin eller på PowerControl før test.
-          </div>
-        </div>
-      </section>
+      </div>
     </main>
 
     <!-- VISNING 2: GEMTE TESTS -->
     <section id="viewTests" class="card" style="display: none;">
-      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
-        <h2 style="margin:0;">Gemte Testgange (IndexedDB)</h2>
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.65rem;">
+        <div class="row" style="gap:0.6rem;">
+          <h2 style="margin:0;">Gemte Testgange (IndexedDB)</h2>
+          <span id="compareHintPill" class="hint" style="margin:0;">Markér 2 tests i tabellen for direkte overlay-sammenligning</span>
+        </div>
         <div class="row">
+          <button id="clearCompareBtn" type="button" style="display:none; font-size:0.8rem; padding:0.32rem 0.6rem;">Nulstil sammenligning</button>
           <button id="backupFromTestsBtn" type="button">Download JSON-Backup</button>
           <button id="refreshTestsBtn" type="button">Opdater liste</button>
         </div>
+      </div>
+
+      <div id="compareTestsPanel" class="result-banner" style="display:none; margin-bottom:0.85rem;">
+        <div class="row" style="justify-content: space-between; margin-bottom: 0.45rem;">
+          <strong id="compareTestsTitle" style="color:var(--watt); font-size:0.95rem;">Sammenligning af 2 tests</strong>
+          <button id="closeComparePanelBtn" type="button" style="padding:0.2rem 0.55rem; font-size:0.78rem;">Luk sammenligning</button>
+        </div>
+        <div id="compareDeltaGrid" class="result-grid" style="margin-bottom:0.6rem;"></div>
+        <canvas id="compareOverlayCanvas" width="1140" height="235" style="width:100%; height:235px; background:var(--card-dark); border-radius:8px; display:block;"></canvas>
       </div>
 
       <div id="testsTableWrap">
@@ -664,6 +704,8 @@
             <div id="detailMeta" class="hint"></div>
           </div>
           <div class="row">
+            <button id="detailPrevBtn" type="button" title="Forrige gemte test">&#9664; Forrige</button>
+            <button id="detailNextBtn" type="button" title="Næste gemte test">Næste &#9654;</button>
             <button id="detailExportFitBtn" type="button" class="btn-primary">FIT</button>
             <button id="detailExportJsonBtn" type="button" class="btn-purple">JSON</button>
             <button id="detailExportCsvBtn" type="button">CSV</button>
@@ -674,7 +716,10 @@
         <div id="detailMetricsGrid" class="result-grid" style="margin-bottom: 0.75rem;"></div>
         <div id="detailWingateWrap" class="wingate-chart-box" style="display: none; margin-bottom: 0.75rem;">
           <div class="wingate-chart-head">
-            <span id="detailWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
+            <div class="row" style="gap:0.5rem;">
+              <span id="detailWingateTitle">Wingate / Sprint Effekt- &amp; Udmattelsesprofil</span>
+              <div id="detailSprintTabs" class="sprint-focus-tabs"></div>
+            </div>
             <span class="wingate-legend"><i class="lg-w"></i>Watt &nbsp;<i class="lg-b"></i>Blok-gns &nbsp;<i class="lg-c"></i>Kadence (RPM) &nbsp;<i class="lg-f"></i>Fatigue Slope</span>
           </div>
           <canvas id="detailWingateCanvas" width="1140" height="260"></canvas>
@@ -729,8 +774,14 @@
             <input id="hrDiv" type="number" step="0.5" value="32" />
           </div>
         </div>
+        <div class="row" style="margin-top:0.55rem;">
+          <div class="field" style="flex:1; min-width:165px;">
+            <label for="gear12Ratio">Rohloff Gear 12 ref (F / RPM)</label>
+            <input id="gear12Ratio" type="number" step="0.05" min="60" max="220" value="132.25" />
+          </div>
+        </div>
         <div class="hint" style="margin-top:0.55rem;">
-          <strong>Mærkat Slope (20.82 Hz/Nm)</strong> sammenlignes ved forbindelse mod cyklens kalibreringsregistre og bruges i QC &amp; rapport.
+          <strong>Mærkat Slope (20.82 Hz/Nm)</strong> sammenlignes passivt ved forbindelse. <strong>Rohloff Gear 12 ref (132.25)</strong> sikrer præcis gear-visning (1–14 med 13,6 % trin) i alle tilstande.
         </div>
       </div>
 
@@ -800,7 +851,7 @@
 
         <div class="row" style="justify-content: space-between;">
           <div>
-            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.20.0</strong></span>
+            <span style="font-size:0.84rem; color:var(--text-soft);">App-version: <strong id="appVersionText">v9.21.0</strong></span>
             <div id="updateStatusMsg" class="hint" style="margin-top:0.15rem;"></div>
           </div>
           <div class="row">
@@ -818,16 +869,16 @@
   </div>
 
   <!-- Modulær Vanilla JS indlæst i rækkefølge (virker både på GitHub Pages HTTPS og lokalt uden build-step) -->
-  <script src="./js/utils.js?v=9.20.0" defer></script>
-  <script src="./js/audio.js?v=9.20.0" defer></script>
-  <script src="./js/ble_hr.js?v=9.20.0" defer></script>
-  <script src="./js/storage.js?v=9.20.0" defer></script>
-  <script src="./js/metrics.js?v=9.20.0" defer></script>
-  <script src="./js/workout.js?v=9.20.0" defer></script>
-  <script src="./js/charts.js?v=9.20.0" defer></script>
-  <script src="./js/export.js?v=9.20.0" defer></script>
-  <script src="./js/protocol.js?v=9.20.0" defer></script>
-  <script src="./js/pwa.js?v=9.20.0" defer></script>
-  <script src="./js/app.js?v=9.20.0" defer></script>
+  <script src="./js/utils.js?v=9.21.0" defer></script>
+  <script src="./js/audio.js?v=9.21.0" defer></script>
+  <script src="./js/ble_hr.js?v=9.21.0" defer></script>
+  <script src="./js/storage.js?v=9.21.0" defer></script>
+  <script src="./js/metrics.js?v=9.21.0" defer></script>
+  <script src="./js/workout.js?v=9.21.0" defer></script>
+  <script src="./js/charts.js?v=9.21.0" defer></script>
+  <script src="./js/export.js?v=9.21.0" defer></script>
+  <script src="./js/protocol.js?v=9.21.0" defer></script>
+  <script src="./js/pwa.js?v=9.21.0" defer></script>
+  <script src="./js/app.js?v=9.21.0" defer></script>
 </body>
 </html>

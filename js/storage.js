@@ -42,6 +42,12 @@
       if (saved.wgTriggerW && el('wgTriggerW')) el('wgTriggerW').value = saved.wgTriggerW;
       if (saved.wgEasyRollIn !== undefined && el('wgEasyRollIn')) el('wgEasyRollIn').checked = Boolean(saved.wgEasyRollIn);
       if (saved.freeBrake !== undefined && el('freeBrakeSlider')) el('freeBrakeSlider').value = saved.freeBrake;
+      if (saved.manualBrake !== undefined && el('manualBrakeSlider')) el('manualBrakeSlider').value = saved.manualBrake;
+      if (saved.gear12Ratio && el('gear12Ratio')) el('gear12Ratio').value = saved.gear12Ratio;
+      if (saved.manualRefGear && el('manualRefGear')) el('manualRefGear').value = saved.manualRefGear;
+      if (saved.cockpitSide === 'left' || saved.cockpitSide === 'right') {
+        document.body.setAttribute('data-cockpit-side', saved.cockpitSide);
+      }
       if (saved.soundEnabled !== undefined) {
         window.SRM.audio.setEnabled(saved.soundEnabled);
         if (el('soundToggleBtn')) {
@@ -79,6 +85,10 @@
         wgTriggerW: el('wgTriggerW') ? el('wgTriggerW').value : '260',
         wgEasyRollIn: el('wgEasyRollIn') ? el('wgEasyRollIn').checked : true,
         freeBrake: el('freeBrakeSlider') ? el('freeBrakeSlider').value : '1850',
+        manualBrake: el('manualBrakeSlider') ? el('manualBrakeSlider').value : '1500',
+        gear12Ratio: el('gear12Ratio') ? el('gear12Ratio').value : '132.25',
+        manualRefGear: el('manualRefGear') ? el('manualRefGear').value : 'AUTO',
+        cockpitSide: document.body.getAttribute('data-cockpit-side') || 'right',
         soundEnabled: window.SRM.audio.isEnabled()
       }));
     } catch (e) {}

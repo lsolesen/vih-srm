@@ -241,6 +241,11 @@
           timeIsWord = true;
           el('mTimeSub').textContent = lastPk + 'Sænk < ' + Math.round(state.perfTriggerW * 0.68) + ' W';
         }
+      } else if (state.perfPhase === 'POST_TAIL') {
+        el('mTimeLabel').textContent = shortType + repTag;
+        el('mTime').textContent = 'SLUT';
+        timeIsWord = true;
+        el('mTimeSub').textContent = 'Fanger sidste SRM-pakke...';
       } else {
         var leftMs = Math.max(0, state.perfDurationS * 1000 - state.perfElapsedMs);
         var leftDisp = state.perfDurationS <= 35
@@ -324,10 +329,16 @@
       return { avg: avgVal, spanMs: buf[nBuf - 1].t - buf[startIdx].t, cnt: cnt };
     }
 
-    var winSec = Number(el('rollingWindowSelect').value) || 3;
+    var userWinSec = Number(el('rollingWindowSelect').value) || 3;
+    var forceRawSprint = Boolean(
+      state.perfActive &&
+      (state.perfPhase === 'SPRINTING' || state.perfPhase === 'POST_TAIL') &&
+      (state.currentTestType === 'PEAK_6S' || state.currentTestType === 'WINGATE_30')
+    );
+    var winSec = forceRawSprint ? 1 : userWinSec;
     if (winSec <= 1) {
       state.wattsDisplay = state.wattsRaw;
-      el('mWattLabel').textContent = 'Watt (Rå live)';
+      el('mWattLabel').textContent = forceRawSprint ? 'Watt (1s Sprint Live)' : 'Watt (Rå live)';
     } else {
       var rw = calcBufferTimeWeighted(now - winSec * 1000);
       state.wattsDisplay = Math.round(rw.avg);
@@ -454,8 +465,8 @@
       el('qcShortText').textContent = 'Målinger stabile (' + hzFormatted + ')';
     }
 
-    // Under Sprint/All-Out med Auto-Start gemmes KUN de nødvendige sprint-data (+ 1.2s pre-buffer før antrit), ikke lange hvilepauser!
-    if (state.perfActive && state.perfPhase !== 'SPRINTING') {
+    // Under Sprint/All-Out gemmes sprint-data inkl. -0.8s indrulning + 1.5s efter-buffer (POST_TAIL), så 1 Hz slutpakken aldrig mistes!
+    if (state.perfActive && state.perfPhase !== 'SPRINTING' && state.perfPhase !== 'POST_TAIL') {
       state.perfPreBuffer.push(sample);
       while (state.perfPreBuffer.length > 0 && state.perfPreBuffer[0].timestamp_ms < now - 1300) {
         state.perfPreBuffer.shift();
@@ -702,10 +713,42 @@
   }
 
   var lastCompletedLiveRecord = null;
+  var liveSprintFocusMode = 'BEST';
+  var detailSprintFocusMode = 'BEST';
+  var compareSelectedIds = [];
+
+  function renderSprintFocusTabsHtml(record, currentMode, targetAttr) {
+    if (!record || !record.samples) return '';
+    var stages = (record.summary && record.summary.stages) || [];
+    if (stages.length < 2) return '';
+    var bestStg = String((record.summary && record.summary.bestSprintNum) || stages[0].stage || '1');
+    var effMode = currentMode === 'BEST' ? bestStg : currentMode;
+    var html = '<button type="button" class="sprint-tab-pill' + (effMode === 'OVERLAY' ? ' active' : '') + '" ' + targetAttr + '="OVERLAY">Overlay (Alle)</button>';
+    for (var i = 0; i < stages.length; i++) {
+      var sk = String(stages[i].stage);
+      var isAct = effMode === sk;
+      var star = sk === bestStg ? ' ★' : '';
+      html += '<button type="button" class="sprint-tab-pill' + (isAct ? ' active' : '') + '" ' + targetAttr + '="' + escapeHtml(sk) + '">Sprint #' + escapeHtml(sk) + star + '</button>';
+    }
+    return html;
+  }
+
+  function refreshWingateView(which) {
+    var isLive = which === 'live';
+    var rec = isLive ? lastCompletedLiveRecord : activeDetailTest;
+    if (!rec) return;
+    var tabsEl = el(isLive ? 'liveSprintTabs' : 'detailSprintTabs');
+    var canvEl = el(isLive ? 'liveWingateCanvas' : 'detailWingateCanvas');
+    var mode = isLive ? liveSprintFocusMode : detailSprintFocusMode;
+    var attr = isLive ? 'data-live-sprint' : 'data-detail-sprint';
+    if (tabsEl) tabsEl.innerHTML = renderSprintFocusTabsHtml(rec, mode, attr);
+    if (canvEl) window.SRM.charts.drawWingateAnalysisChart(canvEl, rec, false, { stageMode: mode });
+  }
 
   function showLiveSummaryBanner(record) {
     if (!record || !record.summary) return;
     lastCompletedLiveRecord = record;
+    liveSprintFocusMode = (record.summary.stages && record.summary.stages.length > 1) ? 'OVERLAY' : 'BEST';
     el('liveResultBanner').style.display = 'block';
     el('liveResultTitle').textContent = 'Færdig: ' + record.name;
     el('liveResultGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(record.summary);
@@ -716,9 +759,9 @@
         if (el('liveWingateTitle')) {
           el('liveWingateTitle').textContent = record.testType === 'WINGATE_30'
             ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
-            : '6s Peak Power – Højopløst Sprint- & Kadenceprofil';
+            : '6s Peak Power – Sprint- & Kadenceprofil';
         }
-        window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), record, false);
+        refreshWingateView('live');
       }
     }
     if (el('liveResultStages')) {
@@ -858,6 +901,9 @@
         : (mode === 'MANUAL'
           ? 'Fast bremse'
           : (state.freeBrake > 0 ? ('Vej-bremse B' + state.freeBrake) : 'Kun inerti (B0)')));
+    if (mode === 'MANUAL') {
+      updateManualBrakeUI();
+    }
     if (mode === 'FREE') {
       state.brakeLevel = state.freeBrake;
       el('mBrake').textContent = state.freeBrake;
@@ -930,17 +976,21 @@
 
   function setTargetWatts(w) {
     var nextW = Math.max(20, Math.min(1500, Math.round(w)));
+    var jumpW = Math.abs(nextW - state.targetWatts);
     if (nextW !== state.targetWatts) {
       state.ergLockedBrake = 0;
       state.ergAnchorCad = 0;
       state.ergAnchorFly = 0;
       state.ergSteadyCount = 0;
       state._ergCadShiftTicks = 0;
+      state._ergShockTicks = 0;
     }
-    if (Math.abs(nextW - state.targetWatts) >= 15) {
-      // Bevar 75% af lært fin-trim ved normale +30W trappetrin, så næste trin rammer hurtigt
-      var keepFrac = Math.abs(nextW - state.targetWatts) <= 45 ? 0.75 : 0.45;
+    if (jumpW >= 12) {
+      var keepFrac = jumpW <= 45 ? 0.65 : 0.40;
       state.ergITrim = Math.round((state.ergITrim || 0) * keepFrac);
+      if (!state.brakeIsIdle && (state.stepActive || state.workoutActive || jumpW >= 20)) {
+        state._ergStepTransitionPending = true;
+      }
     }
     state.targetWatts = nextW;
     el('manualWatt').value = state.targetWatts;
@@ -1093,36 +1143,89 @@
     }, 1000);
   }
 
+  function getDefaultGear12Ratio() {
+    return (window.SRM.protocol && window.SRM.protocol.getGear12RefRatio)
+      ? window.SRM.protocol.getGear12RefRatio()
+      : 132.25;
+  }
+
   function estimateRohloffGear(ratio) {
     if (!ratio || ratio < 40) return null;
-    // Kalibreret mod målt F/RPM = 90.16 i Rohloff gear 10 (~13.6% gearspring pr. trin)
-    var g = 10 + Math.log(ratio / 90.16) / Math.log(1.136);
+    if (window.SRM.protocol && window.SRM.protocol.estimateRohloffGearFromRatio) {
+      return window.SRM.protocol.estimateRohloffGearFromRatio(ratio);
+    }
+    var g = 12 + Math.log(ratio / 132.25) / Math.log(1.136);
     return Math.max(1, Math.min(14, Math.round(g)));
+  }
+
+  function getActiveOrSelectedManualRatio() {
+    var sel = el('manualRefGear') ? el('manualRefGear').value : 'AUTO';
+    if (sel && sel !== 'AUTO' && window.SRM.protocol && window.SRM.protocol.ratioForRohloffGear) {
+      return window.SRM.protocol.ratioForRohloffGear(Number(sel));
+    }
+    return state.flyPerCadRatio || getDefaultGear12Ratio();
   }
 
   function predictSteadyWatts(brakeVal, rpm, ratio) {
     var b = Math.max(0, Number(brakeVal) || 0);
-    var r = ratio || state.flyPerCadRatio || 124.0; // Standard ~Gear 12-13
+    var r = ratio || state.flyPerCadRatio || getDefaultGear12Ratio();
     var fly = rpm * r;
-    if (b <= 0) return Math.round(25.6 * Math.pow(fly / 8000, 1.2));
-    return Math.round(25.64 + 115.434 * Math.pow(b / 2000, 1.503) * Math.pow(fly / 8000, 1.375));
+    if (window.SRM.protocol && window.SRM.protocol.predictWattsAtBrakeAndFly) {
+      return Math.round(window.SRM.protocol.predictWattsAtBrakeAndFly(b, fly));
+    }
+    var fNorm = Math.max(0.35, fly / 8000);
+    var wMech = 55.079 * Math.pow(fNorm, 1.039);
+    if (b <= 423.4) return Math.round(wMech);
+    return Math.round(wMech + 99.569 * Math.pow((b - 423.4) / 1750, 1.624) * Math.pow(fNorm, 1.223));
   }
 
   function solveBrakeForTargetWatts(targetW, rpm, ratio) {
-    var r = ratio || state.flyPerCadRatio || 124.0;
-    var fNorm = Math.max(0.55, (rpm * r) / 8000);
-    var netW = Math.max(12, targetW - 25.64);
-    var rawB = 2000 * Math.pow(netW / (115.434 * Math.pow(fNorm, 1.375)), 1 / 1.503);
-    return Math.max(500, Math.min(3950, Math.round(rawB / 25) * 25));
+    var r = ratio || state.flyPerCadRatio || getDefaultGear12Ratio();
+    var fly = rpm * r;
+    if (window.SRM.protocol && window.SRM.protocol.solveFeedforwardBrake) {
+      var solved = window.SRM.protocol.solveFeedforwardBrake(targetW, fly);
+      return Math.max(480, Math.min(3950, Math.round(solved / 25) * 25));
+    }
+    return 1500;
+  }
+
+  function updateManualBrakeUI() {
+    if (el('manualBrakeSlider')) el('manualBrakeSlider').value = state.manualBrake;
+    if (el('manualBrakeVal')) el('manualBrakeVal').textContent = state.manualBrake;
+    var ratio = getActiveOrSelectedManualRatio();
+    var gEst = estimateRohloffGear(ratio) || 12;
+    var isLiveMeasured = Boolean(state.flyPerCadRatio && (!el('manualRefGear') || el('manualRefGear').value === 'AUTO'));
+
+    if (el('manualGearBadge')) {
+      el('manualGearBadge').textContent = (isLiveMeasured ? 'Live Gear ~' : 'Valgt Gear ~') + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
+    }
+    if (el('manualPowerPreview')) {
+      var w80 = predictSteadyWatts(state.manualBrake, 80, ratio);
+      var w90 = predictSteadyWatts(state.manualBrake, 90, ratio);
+      el('manualPowerPreview').textContent = 'Gear ~' + gEst + ': ~' + w80 + ' W @ 80 RPM • ~' + w90 + ' W @ 90 RPM';
+    }
+    var pBtns = document.querySelectorAll('.presetBrakeBtn');
+    for (var i = 0; i < pBtns.length; i++) {
+      var bVal = Number(pBtns[i].getAttribute('data-val')) || 1500;
+      var baseLbl = pBtns[i].getAttribute('data-label') || (bVal <= 1400 ? 'Let' : (bVal <= 2300 ? 'Mellem' : 'Tung'));
+      var wEst90 = predictSteadyWatts(bVal, 90, ratio);
+      pBtns[i].textContent = baseLbl + ' (~' + wEst90 + ' W @ 90rpm / ' + bVal + ')';
+      pBtns[i].classList.toggle('active', bVal === state.manualBrake);
+    }
+    if (state.mode === 'MANUAL') {
+      el('mTarget').textContent = 'B' + state.manualBrake;
+      el('mBrake').textContent = state.manualBrake;
+      state.modeChanged = true;
+    }
   }
 
   function updateLiveGearIndicator() {
-    var ratio = state.flyPerCadRatio;
-    if (!ratio) return;
+    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
     var gEst = estimateRohloffGear(ratio);
     if (el('freeGearEstBadge') && gEst) {
-      el('freeGearEstBadge').textContent = 'Gear ~' + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
+      el('freeGearEstBadge').textContent = (state.flyPerCadRatio ? 'Live Gear ~' : 'Ref Gear ~') + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
     }
+    updateManualBrakeUI();
     if (state.mode === 'FREE') {
       updateFreePowerPreviewText();
     }
@@ -1133,7 +1236,7 @@
 
   function updateFreePowerPreviewText() {
     if (!el('freePowerPreview')) return;
-    var ratio = state.flyPerCadRatio || 116.0;
+    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
     var gEst = estimateRohloffGear(ratio) || 12;
     var w85 = predictSteadyWatts(state.freeBrake, 85, ratio);
     var w95 = predictSteadyWatts(state.freeBrake, 95, ratio);
@@ -1193,7 +1296,7 @@
   }
 
   function updatePerfControlsUI() {
-    var ratio = state.flyPerCadRatio || 116.0;
+    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
     var gEst = estimateRohloffGear(ratio) || 12;
 
     var b6 = getEffectivePerfBrakeForType('PEAK_6S');
@@ -1266,7 +1369,7 @@
   function calcRecommendedAlloutBrake() {
     var ftpW = Math.max(100, Math.min(600, Number(el('ftpInput') ? el('ftpInput').value : 250) || 250));
     var target5mW = Math.round(ftpW * 1.18);
-    var ratio = state.flyPerCadRatio || 116.0;
+    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
     var gEst = estimateRohloffGear(ratio) || 12;
     var recB = solveBrakeForTargetWatts(target5mW, 92, ratio);
     if (el('perfAlloutBrakeVal')) el('perfAlloutBrakeVal').value = recB;
@@ -1334,7 +1437,7 @@
       : (state.currentTestType === 'ALLOUT_5M' ? 'AllOut5m' : ('Sprint' + state.perfCurrentRep));
 
     if (state.perfPreBuffer && state.perfPreBuffer.length > 0) {
-      var cutoff = now - 1200;
+      var cutoff = now - 850;
       var addedFirst = false;
       for (var bi = 0; bi < state.perfPreBuffer.length; bi++) {
         var ps = state.perfPreBuffer[bi];
@@ -1563,6 +1666,23 @@
         refreshTimeCard();
 
         if (state.perfElapsedMs >= state.perfDurationS * 1000) {
+          if (state.currentTestType === 'PEAK_6S' || state.currentTestType === 'WINGATE_30') {
+            state.perfPhase = 'POST_TAIL';
+            state.perfPostTailEndMs = now + 1450;
+            state.modeChanged = true;
+            playBeep(620, 220, 'triangle');
+            updatePerfStatusText('✓ Tid gået (' + state.perfDurationS + 's) – fanger sidste 1 Hz SRM-krankpakke...', '#38bdf8');
+            refreshTimeCard();
+          } else {
+            completeCurrentPerfRep();
+          }
+        }
+        return;
+      }
+
+      if (state.perfPhase === 'POST_TAIL') {
+        state.perfElapsedMs = now - state.perfStartMs;
+        if (now >= (state.perfPostTailEndMs || now)) {
           completeCurrentPerfRep();
         }
       }
@@ -1859,30 +1979,130 @@
     renderRecentTests(all);
   }
 
+  async function renderComparePanel(allTests) {
+    var panel = el('compareTestsPanel');
+    var clearBtn = el('clearCompareBtn');
+    var hintPill = el('compareHintPill');
+    if (!panel) return;
+    var list = allTests || (await window.SRM.storage.getAllTestRecords());
+    var picked = [];
+    for (var i = 0; i < compareSelectedIds.length; i++) {
+      for (var j = 0; j < list.length; j++) {
+        if (list[j].id === compareSelectedIds[i]) { picked.push(list[j]); break; }
+      }
+    }
+    if (clearBtn) clearBtn.style.display = picked.length > 0 ? 'inline-flex' : 'none';
+    if (hintPill) {
+      hintPill.textContent = picked.length === 1
+        ? '1 test valgt – vælg 1 test mere i kolonnen "Sml." for overlay-sammenligning'
+        : (picked.length >= 2 ? 'Sammenligner 2 valgte tests (A vs. B)' : 'Markér 2 tests i "Sml." for direkte overlay-sammenligning');
+    }
+    if (picked.length < 2) {
+      panel.style.display = 'none';
+      return;
+    }
+    var A = picked[0], B = picked[1];
+    panel.style.display = 'block';
+    if (el('compareTestsTitle')) {
+      el('compareTestsTitle').textContent = 'Sammenligning: A (' + A.name + ')  vs.  B (' + B.name + ')';
+    }
+    var dAvg = (Number(B.avgWatts) || 0) - (Number(A.avgWatts) || 0);
+    var dPeak = (Number(B.peakWatts) || 0) - (Number(A.peakWatts) || 0);
+    var kjA = (A.summary && A.summary.totalKj) || 0;
+    var kjB = (B.summary && B.summary.totalKj) || 0;
+    var dKj = Number((kjB - kjA).toFixed(1));
+    function fmtD(v, unit) { return (v > 0 ? '+' : '') + v + ' ' + unit; }
+    if (el('compareDeltaGrid')) {
+      el('compareDeltaGrid').innerHTML =
+        '<div class="res-item"><div class="k">Gns. Effekt (A → B)</div><div class="v">' + A.avgWatts + ' → ' + B.avgWatts + ' W (' + fmtD(dAvg, 'W') + ')</div></div>' +
+        '<div class="res-item"><div class="k">Peak Effekt (A → B)</div><div class="v">' + A.peakWatts + ' → ' + B.peakWatts + ' W (' + fmtD(dPeak, 'W') + ')</div></div>' +
+        '<div class="res-item"><div class="k">Varighed (A → B)</div><div class="v">' + A.durationS + 's → ' + B.durationS + 's</div></div>' +
+        '<div class="res-item"><div class="k">Arbejde (A → B)</div><div class="v">' + kjA + ' → ' + kjB + ' kJ (' + fmtD(dKj, 'kJ') + ')</div></div>';
+    }
+    if (el('compareOverlayCanvas') && window.SRM.charts.drawComparisonOverlayChart) {
+      window.SRM.charts.drawComparisonOverlayChart(el('compareOverlayCanvas'), A, B);
+    }
+  }
+
+  function openSavedTestDetail(test, allTests) {
+    if (!test) return;
+    var sumObj = test.summary || window.SRM.metrics.computeProtocolSummary(
+      test.samples || [],
+      { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
+    );
+    activeDetailTest = Object.assign({}, test, { summary: sumObj });
+    detailSprintFocusMode = (sumObj.stages && sumObj.stages.length > 1 && (test.testType === 'PEAK_6S' || test.testType === 'WINGATE_30'))
+      ? 'OVERLAY'
+      : 'BEST';
+
+    el('selectedTestDetail').style.display = 'block';
+    el('detailTitle').textContent = test.name;
+    var flagsTxt = (test.qcFlags && test.qcFlags.length) ? (' • Flag: ' + test.qcFlags.join(', ')) : '';
+    el('detailMeta').textContent =
+      new Date(test.createdAt).toLocaleString('da-DK') + ' • Type: ' + (test.testType || 'GENERAL') +
+      ' • Vægt: ' + (test.athleteWeight || 75) + ' kg • ' + test.sampleCount + ' målinger • QC: ' + test.qcStatus + flagsTxt;
+
+    if (allTests && allTests.length > 0) {
+      var idx = -1;
+      for (var ti = 0; ti < allTests.length; ti++) {
+        if (allTests[ti].id === test.id) { idx = ti; break; }
+      }
+      if (el('detailPrevBtn')) el('detailPrevBtn').disabled = idx <= 0;
+      if (el('detailNextBtn')) el('detailNextBtn').disabled = (idx === -1 || idx >= allTests.length - 1);
+    }
+
+    el('detailMetricsGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(sumObj);
+    if (el('detailWingateWrap') && el('detailWingateCanvas')) {
+      var isWgOrPeak = (test.testType === 'WINGATE_30' || test.testType === 'PEAK_6S');
+      el('detailWingateWrap').style.display = isWgOrPeak ? 'block' : 'none';
+      if (isWgOrPeak) {
+        if (el('detailWingateTitle')) {
+          el('detailWingateTitle').textContent = test.testType === 'WINGATE_30'
+            ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
+            : '6s Peak Power – Sprint- & Kadenceprofil';
+        }
+        refreshWingateView('detail');
+      }
+    }
+    if (el('detailStagesWrap')) {
+      el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages, sumObj);
+    }
+    var series = [];
+    for (var k = 0; k < test.samples.length; k++) {
+      var s = test.samples[k];
+      series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
+    }
+    window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
+  }
+
   async function renderTestsList() {
     var wrap = el('testsTableWrap');
     var tests = await window.SRM.storage.getAllTestRecords();
     el('navTestCount').textContent = tests.length;
     if (tests.length === 0) {
       wrap.innerHTML = '<div class="empty-state">Ingen gemte testgange endnu. Start en protokol under "Live Test" eller indlæs en JSON-backup.</div>';
+      renderComparePanel([]);
       return;
     }
 
-    var html = '<table><thead><tr><th>Testnavn</th><th>Type</th><th>Tidspunkt</th><th>Varighed</th><th>Gns / Peak</th><th>Nøgletal</th><th>QC</th><th>Handlinger</th></tr></thead><tbody>';
+    var html = '<table><thead><tr><th style="width:42px;">Sml.</th><th>Testnavn (Klik for detaljer)</th><th>Type</th><th>Tidspunkt</th><th>Varighed</th><th>Gns / Peak</th><th>Nøgletal</th><th>QC</th><th>Handlinger</th></tr></thead><tbody>';
     for (var i = 0; i < tests.length; i++) {
       var t = tests[i];
       var dt = new Date(t.createdAt).toLocaleString('da-DK');
       var badgeCls = t.qcStatus === 'OK' ? 'badge-ok' : (t.qcStatus === 'FEJL' ? 'badge-bad' : 'badge-warn');
+      var isCmp = compareSelectedIds.indexOf(t.id) !== -1;
+      var isActRow = activeDetailTest && activeDetailTest.id === t.id;
       var keyMetric = '--';
       if (t.summary) {
         if (t.summary.wmax) keyMetric = 'Wmax: ' + t.summary.wmax + ' W (' + t.summary.wmaxWkg + ' W/kg)';
         else if (t.testType === 'WINGATE_30') keyMetric = 'FI: ' + t.summary.fatigueIndexPct + '% • ' + t.summary.peakWkg + ' W/kg';
-        else if (t.testType === 'PEAK_6S') keyMetric = '1s: ' + t.peakWatts + 'W • TTP: ' + t.summary.timeToPeakS + 's';
+        else if (t.testType === 'PEAK_6S') keyMetric = '6s: ' + (t.summary.best6sW || t.avgWatts) + 'W • Peak: ' + t.peakWatts + 'W';
         else if (t.testType === 'ALLOUT_5M') keyMetric = t.summary.meanWkg + ' W/kg • ' + t.summary.totalKj + ' kJ';
         else if (t.summary.meanWkg) keyMetric = t.summary.meanWkg + ' W/kg';
       }
-      html += '<tr>' +
-        '<td><strong>' + escapeHtml(t.name) + '</strong></td>' +
+      html += '<tr class="' + (isActRow ? 'test-row-active' : '') + '">' +
+        '<td><input type="checkbox" data-action="cmp" data-id="' + t.id + '"' + (isCmp ? ' checked' : '') + ' title="Vælg op til 2 tests til sammenligning" /></td>' +
+        '<td style="cursor:pointer;" data-action="open" data-id="' + t.id + '"><strong data-action="open" data-id="' + t.id + '">' + escapeHtml(t.name) + '</strong></td>' +
         '<td>' + escapeHtml(t.testType || 'GENERAL') + '</td>' +
         '<td>' + escapeHtml(dt) + '</td>' +
         '<td>' + t.durationS + 's</td>' +
@@ -1899,6 +2119,7 @@
     }
     html += '</tbody></table>';
     wrap.innerHTML = html;
+    renderComparePanel(tests);
   }
 
   function switchView(view) {
@@ -2001,11 +2222,11 @@
       window.SRM.charts.drawStepStaircase(stepCanvas, state);
     }
     if (lastCompletedLiveRecord && el('liveWingateWrap') && el('liveWingateWrap').style.display !== 'none') {
-      window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), lastCompletedLiveRecord, false);
+      window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), lastCompletedLiveRecord, false, { stageMode: liveSprintFocusMode });
     }
     if (activeDetailTest && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
       if (el('detailWingateWrap') && el('detailWingateWrap').style.display !== 'none') {
-        window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), activeDetailTest, false);
+        window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), activeDetailTest, false, { stageMode: detailSprintFocusMode });
       }
       var dSeries = [];
       for (var k = 0; k < activeDetailTest.samples.length; k++) {
@@ -2255,14 +2476,23 @@
 
   el('manualBrakeSlider').addEventListener('input', function (e) {
     state.manualBrake = Number(e.target.value);
-    el('manualBrakeVal').textContent = state.manualBrake;
+    updateManualBrakeUI();
   });
+  el('manualBrakeSlider').addEventListener('change', function () {
+    window.SRM.storage.saveSettings();
+  });
+  if (el('manualRefGear')) {
+    el('manualRefGear').addEventListener('change', function () {
+      updateManualBrakeUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
   var presetBtns = document.querySelectorAll('.presetBrakeBtn');
   for (var p = 0; p < presetBtns.length; p++) {
     presetBtns[p].addEventListener('click', function () {
       state.manualBrake = Number(this.getAttribute('data-val'));
-      el('manualBrakeSlider').value = state.manualBrake;
-      el('manualBrakeVal').textContent = state.manualBrake;
+      updateManualBrakeUI();
+      window.SRM.storage.saveSettings();
     });
   }
 
@@ -2286,7 +2516,7 @@
   if (el('calcFreeRoadBrakeBtn')) {
     el('calcFreeRoadBrakeBtn').addEventListener('click', function () {
       var ftpW = Math.max(100, Math.min(600, Number(el('ftpInput') ? el('ftpInput').value : 250) || 250));
-      var ratio = state.flyPerCadRatio || 116.0;
+      var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
       state.freeBrake = solveBrakeForTargetWatts(Math.round(ftpW * 0.82), 88, ratio);
       updateFreeRoadUI();
       window.SRM.storage.saveSettings();
@@ -2400,6 +2630,7 @@
   el('saveSettingsBtn').addEventListener('click', function () {
     window.SRM.storage.saveSettings();
     window.SRM.protocol.updateCalibrationUI(state);
+    updateLiveGearIndicator();
     el('settingsModal').classList.remove('open');
   });
   el('resetSettingsBtn').addEventListener('click', function () {
@@ -2408,6 +2639,8 @@
     el('wattScale').value = '1.000';
     el('cadDiv').value = '32';
     if (el('hrDiv')) el('hrDiv').value = '32';
+    if (el('gear12Ratio')) el('gear12Ratio').value = '132.25';
+    updateLiveGearIndicator();
     window.SRM.storage.saveSettings();
     window.SRM.protocol.updateCalibrationUI(state);
   });
@@ -2465,40 +2698,20 @@
       if (all[i].id === id) { test = all[i]; break; }
     }
 
+    if (action === 'cmp') {
+      var pos = compareSelectedIds.indexOf(id);
+      if (pos !== -1) {
+        compareSelectedIds.splice(pos, 1);
+      } else {
+        if (compareSelectedIds.length >= 2) compareSelectedIds.shift();
+        compareSelectedIds.push(id);
+      }
+      await renderTestsList();
+      return;
+    }
     if (action === 'open' && test) {
-      activeDetailTest = test;
-      el('selectedTestDetail').style.display = 'block';
-      el('detailTitle').textContent = test.name;
-      var flagsTxt = (test.qcFlags && test.qcFlags.length) ? (' • Flag: ' + test.qcFlags.join(', ')) : '';
-      el('detailMeta').textContent =
-        new Date(test.createdAt).toLocaleString('da-DK') + ' • Type: ' + (test.testType || 'GENERAL') +
-        ' • Vægt: ' + (test.athleteWeight || 75) + ' kg • ' + test.sampleCount + ' målinger • QC: ' + test.qcStatus + flagsTxt;
-      var sumObj = test.summary || window.SRM.metrics.computeProtocolSummary(
-        test.samples || [],
-        { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
-      );
-      el('detailMetricsGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(sumObj);
-      if (el('detailWingateWrap') && el('detailWingateCanvas')) {
-        var isWgOrPeak = (test.testType === 'WINGATE_30' || test.testType === 'PEAK_6S');
-        el('detailWingateWrap').style.display = isWgOrPeak ? 'block' : 'none';
-        if (isWgOrPeak) {
-          if (el('detailWingateTitle')) {
-            el('detailWingateTitle').textContent = test.testType === 'WINGATE_30'
-              ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
-              : '6s Peak Power – Højopløst Sprint- & Kadenceprofil';
-          }
-          window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), Object.assign({}, test, { summary: sumObj }), false);
-        }
-      }
-      if (el('detailStagesWrap')) {
-        el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages, sumObj);
-      }
-      var series = [];
-      for (var k = 0; k < test.samples.length; k++) {
-        var s = test.samples[k];
-        series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
-      }
-      window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
+      openSavedTestDetail(test, all);
+      await renderTestsList();
     } else if (action === 'fit' && test) {
       var safeFit = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
       window.SRM.exporter.downloadFIT(safeFit + '.fit', test);
@@ -2509,6 +2722,8 @@
       var safeCsv = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
       window.SRM.exporter.downloadCSV(safeCsv + '.csv', test.samples);
     } else if (action === 'del') {
+      var cPos = compareSelectedIds.indexOf(id);
+      if (cPos !== -1) compareSelectedIds.splice(cPos, 1);
       await window.SRM.storage.deleteTestRecord(id);
       if (activeDetailTest && activeDetailTest.id === id) {
         el('selectedTestDetail').style.display = 'none';
@@ -2541,6 +2756,78 @@
     activeDetailTest = null;
   });
 
+  if (el('swapCockpitBtn')) {
+    el('swapCockpitBtn').addEventListener('click', function () {
+      var cur = document.body.getAttribute('data-cockpit-side') || 'right';
+      var next = cur === 'left' ? 'right' : 'left';
+      document.body.setAttribute('data-cockpit-side', next);
+      window.SRM.storage.saveSettings();
+      setTimeout(redrawAllVisibleCharts, 25);
+    });
+  }
+
+  async function stepDetailTest(delta) {
+    if (!activeDetailTest) return;
+    var all = await window.SRM.storage.getAllTestRecords();
+    var idx = -1;
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === activeDetailTest.id) { idx = i; break; }
+    }
+    var nextIdx = idx + delta;
+    if (idx !== -1 && nextIdx >= 0 && nextIdx < all.length) {
+      openSavedTestDetail(all[nextIdx], all);
+      await renderTestsList();
+    }
+  }
+  if (el('detailPrevBtn')) el('detailPrevBtn').addEventListener('click', function () { stepDetailTest(-1); });
+  if (el('detailNextBtn')) el('detailNextBtn').addEventListener('click', function () { stepDetailTest(1); });
+
+  if (el('clearCompareBtn')) {
+    el('clearCompareBtn').addEventListener('click', function () {
+      compareSelectedIds = [];
+      renderTestsList();
+    });
+  }
+  if (el('closeComparePanelBtn')) {
+    el('closeComparePanelBtn').addEventListener('click', function () {
+      compareSelectedIds = [];
+      renderTestsList();
+    });
+  }
+
+  if (el('liveSprintTabs')) {
+    el('liveSprintTabs').addEventListener('click', function (e) {
+      var v = e.target && e.target.getAttribute ? e.target.getAttribute('data-live-sprint') : null;
+      if (!v) return;
+      liveSprintFocusMode = v;
+      refreshWingateView('live');
+    });
+  }
+  if (el('liveResultStages')) {
+    el('liveResultStages').addEventListener('click', function (e) {
+      var tr = e.target && e.target.closest ? e.target.closest('tr[data-sprint-stage]') : null;
+      if (!tr) return;
+      liveSprintFocusMode = tr.getAttribute('data-sprint-stage') || 'BEST';
+      refreshWingateView('live');
+    });
+  }
+  if (el('detailSprintTabs')) {
+    el('detailSprintTabs').addEventListener('click', function (e) {
+      var v = e.target && e.target.getAttribute ? e.target.getAttribute('data-detail-sprint') : null;
+      if (!v) return;
+      detailSprintFocusMode = v;
+      refreshWingateView('detail');
+    });
+  }
+  if (el('detailStagesWrap')) {
+    el('detailStagesWrap').addEventListener('click', function (e) {
+      var tr = e.target && e.target.closest ? e.target.closest('tr[data-sprint-stage]') : null;
+      if (!tr) return;
+      detailSprintFocusMode = tr.getAttribute('data-sprint-stage') || 'BEST';
+      refreshWingateView('detail');
+    });
+  }
+
   document.addEventListener('keydown', function (e) {
     var tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -2563,8 +2850,8 @@
         updatePerfControlsUI();
       } else {
         state.manualBrake = Math.min(4095, (state.manualBrake || 0) + 100);
-        el('manualBrakeSlider').value = state.manualBrake;
-        el('manualBrakeVal').textContent = state.manualBrake;
+        updateManualBrakeUI();
+        window.SRM.storage.saveSettings();
       }
     } else if (e.code === 'ArrowDown' && (state.mode === 'ERG' || state.mode === 'FREE' || state.mode === 'MANUAL' || (state.mode === 'PERF' && state.currentTestType === 'ALLOUT_5M'))) {
       e.preventDefault();
@@ -2581,8 +2868,8 @@
         updatePerfControlsUI();
       } else {
         state.manualBrake = Math.max(0, (state.manualBrake || 0) - 100);
-        el('manualBrakeSlider').value = state.manualBrake;
-        el('manualBrakeVal').textContent = state.manualBrake;
+        updateManualBrakeUI();
+        window.SRM.storage.saveSettings();
       }
     } else if ((e.key === 'm' || e.key === 'M') && (state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive)) {
       addMarker();
@@ -2623,8 +2910,11 @@
   applyAppearanceUI();
   applyShowHrUI();
   if (el('freeBrakeSlider')) state.freeBrake = Number(el('freeBrakeSlider').value) || 1850;
+  if (el('manualBrakeSlider')) state.manualBrake = Number(el('manualBrakeSlider').value) || 1500;
   updatePerfControlsUI();
   updateFreeRoadUI();
+  updateManualBrakeUI();
+  updateLiveGearIndicator();
   el('exhaustStopWrap').style.opacity = el('stepPurpose').value === 'MAX' ? '1' : '0.45';
   setStatus(false, 'Klar – ikke forbundet');
   updateErgLockButtonUI(false);
@@ -2635,7 +2925,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.20.0',
+      appVersion: '9.21.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });
