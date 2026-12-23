@@ -26,6 +26,9 @@
       if (saved.ftp && el('ftpInput')) el('ftpInput').value = saved.ftp;
       if (saved.rollingWindow && el('rollingWindowSelect')) el('rollingWindowSelect').value = saved.rollingWindow;
       if (saved.showHr !== undefined && el('showHrToggle')) el('showHrToggle').checked = Boolean(saved.showHr);
+      if (saved.targetRpmEnabled !== undefined && el('targetRpmToggle')) el('targetRpmToggle').checked = Boolean(saved.targetRpmEnabled);
+      if (saved.targetRpm && el('targetRpmInput')) el('targetRpmInput').value = saved.targetRpm;
+      if (saved.ergDeadbandPct && el('ergDeadbandSelect')) el('ergDeadbandSelect').value = saved.ergDeadbandPct;
       if (saved.theme) document.documentElement.setAttribute('data-theme', saved.theme);
       if (saved.skin) document.documentElement.setAttribute('data-skin', saved.skin);
       if (saved.brandName && el('brandNameInput')) el('brandNameInput').value = saved.brandName;
@@ -69,6 +72,9 @@
         ftp: el('ftpInput') ? el('ftpInput').value : '250',
         rollingWindow: el('rollingWindowSelect').value,
         showHr: el('showHrToggle') ? el('showHrToggle').checked : false,
+        targetRpmEnabled: el('targetRpmToggle') ? el('targetRpmToggle').checked : false,
+        targetRpm: el('targetRpmInput') ? el('targetRpmInput').value : '90',
+        ergDeadbandPct: el('ergDeadbandSelect') ? el('ergDeadbandSelect').value : '5',
         theme: document.documentElement.getAttribute('data-theme') || 'dark',
         skin: document.documentElement.getAttribute('data-skin') || 'lab',
         brandName: el('brandNameInput') ? el('brandNameInput').value.trim() : 'SRM Lab',

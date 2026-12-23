@@ -77,7 +77,8 @@
     needle.style.left = pct + '%';
 
     var absDiff = Math.abs(diff);
-    var tol = Math.max(8, state.targetWatts * 0.05);
+    var dbPct = (state.stepActive || state.workoutActive) ? 3.0 : (Number(state.ergDeadbandPct) || 5.0);
+    var tol = Math.max(5, Math.round(state.targetWatts * (dbPct / 100)));
     if (!state.connected || state.cadence < 15) {
       needle.style.background = pal.mutedStrong;
       el('targetDiffText').style.color = pal.muted;
@@ -118,23 +119,53 @@
     }
 
     if (showTargetBand && state && state.mode === 'ERG' && state.targetWatts > 0) {
-      var tol = Math.max(8, state.targetWatts * 0.05);
-      var yTop = yForW(state.targetWatts + tol);
-      var yBot = yForW(Math.max(0, state.targetWatts - tol));
+      var isLightTheme = document.documentElement.getAttribute('data-theme') === 'light';
+      var bandPct = (state.stepActive || state.workoutActive) ? 3.0 : (Number(state.ergDeadbandPct) || 5.0);
+      var tol = Math.max(5, Math.round(state.targetWatts * (bandPct / 100)));
+      var upperW = state.targetWatts + tol;
+      var lowerW = Math.max(0, state.targetWatts - tol);
+      var yTop = yForW(upperW);
+      var yBot = yForW(lowerW);
       var yMid = yForW(state.targetWatts);
+      var bandH = Math.max(4, yBot - yTop);
 
-      c.fillStyle = 'rgba(74, 222, 128, 0.10)';
-      c.fillRect(0, yTop, w, Math.max(2, yBot - yTop));
+      // Tydeligt grønt Ro-bånd i både Dark Mode og Light Mode
+      c.fillStyle = isLightTheme ? 'rgba(22, 163, 74, 0.17)' : 'rgba(34, 197, 94, 0.22)';
+      c.fillRect(0, yTop, w, bandH);
 
+      // Tydelige øvre og nedre kantlinjer på Ro-båndet
       c.save();
-      c.strokeStyle = pal.targetLine;
-      if (c.setLineDash) c.setLineDash([7, 6]);
-      c.lineWidth = 1.5;
-      c.beginPath(); c.moveTo(0, yMid); c.lineTo(w, yMid); c.stroke();
+      c.strokeStyle = isLightTheme ? 'rgba(22, 163, 74, 0.72)' : 'rgba(74, 222, 128, 0.78)';
+      if (c.setLineDash) c.setLineDash([5, 5]);
+      c.lineWidth = 1.35;
+      c.beginPath();
+      c.moveTo(0, yTop); c.lineTo(w, yTop);
+      c.moveTo(0, yBot); c.lineTo(w, yBot);
+      c.stroke();
+
+      // Højkontrast mål-centerlinje i midten af båndet
+      c.strokeStyle = isLightTheme ? 'rgba(15, 23, 42, 0.88)' : 'rgba(248, 250, 252, 0.94)';
+      if (c.setLineDash) c.setLineDash([9, 5]);
+      c.lineWidth = 2.0;
+      c.beginPath();
+      c.moveTo(0, yMid); c.lineTo(w, yMid);
+      c.stroke();
       c.restore();
 
-      c.fillStyle = pal.text;
-      c.fillText('Mål ' + state.targetWatts + ' W', w - 98, Math.max(14, yMid - 6));
+      // Kontrast-pille til højre med Mål-Watt og aktivt Ro-bånd (±W / ±%)
+      var bandLabel = 'Mål ' + state.targetWatts + ' W (±' + tol + ' W)';
+      c.font = '700 11.5px system-ui, sans-serif';
+      var lblW = c.measureText(bandLabel).width + 14;
+      var lblH = 19;
+      var lblX = Math.max(8, w - lblW - 8);
+      var lblY = Math.max(4, Math.min(h - lblH - 4, yTop - lblH - 3));
+      c.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.90)';
+      c.fillRect(lblX, lblY, lblW, lblH);
+      c.strokeStyle = isLightTheme ? '#16a34a' : '#4ade80';
+      c.lineWidth = 1.3;
+      c.strokeRect(lblX, lblY, lblW, lblH);
+      c.fillStyle = isLightTheme ? '#15803d' : '#86efac';
+      c.fillText(bandLabel, lblX + 7, lblY + 13.5);
     }
 
     if (!series || series.length === 0) return;

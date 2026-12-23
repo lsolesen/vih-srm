@@ -19,6 +19,7 @@
     modeChanged: false,
     brakeIsIdle: true,
     targetWatts: 120,
+    ergDeadbandPct: 5,
     brakeLevel: 512,
     manualBrake: 1500,
     freeBrake: 1850,
@@ -36,6 +37,17 @@
     wattsDisplay: 0,
     rollingBuffer: [],
     cadence: 0,
+    userTargetRpmEnabled: true,
+    userTargetRpm: 90,
+    splitLabelFrom: 'Start',
+    splitEnergyJ: 0,
+    splitDtS: 0,
+    splitSumW: 0,
+    splitCount: 0,
+    splitLastMs: 0,
+    splitLastW: 0,
+    prevSplitText: '',
+    prevSplitUntilMs: 0,
     hrBpm: 0,
     showHr: false,
     peakWatts: 0,
@@ -136,8 +148,121 @@
     el('connActiveGroup').style.display = connected ? 'inline-flex' : 'none';
     el('statusDot').className = 'status-dot' + (connected ? ' on' : '');
     el('statusText').textContent = text;
-    if (!connected) el('hzBadge').style.display = 'none';
+    if (!connected) {
+      el('hzBadge').style.display = 'none';
+      if (el('qcBadge')) {
+        el('qcBadge').className = 'value c-qc-ok';
+        el('qcBadge').textContent = 'OK';
+      }
+      if (el('qcShortText')) el('qcShortText').textContent = 'Afventer forb.';
+    }
     syncWakeLock();
+  }
+
+  function resetLiveSplitAccumulator(fromLabel, prevSummaryText) {
+    state.splitLabelFrom = fromLabel || 'Start';
+    state.splitEnergyJ = 0;
+    state.splitDtS = 0;
+    state.splitSumW = 0;
+    state.splitCount = 0;
+    state.splitLastMs = 0;
+    state.splitLastW = 0;
+    if (prevSummaryText) {
+      state.prevSplitText = prevSummaryText;
+      state.prevSplitUntilMs = Date.now() + 9000;
+    } else {
+      state.prevSplitText = '';
+      state.prevSplitUntilMs = 0;
+    }
+  }
+
+  function getCurrentSplitMeanWatts() {
+    if (state.splitDtS >= 0.4) return Math.round(state.splitEnergyJ / state.splitDtS);
+    if (state.splitCount >= 1) return Math.round(state.splitSumW / state.splitCount);
+    return null;
+  }
+
+  function getEffectiveTargetRpm() {
+    if (state.workoutActive && state.loadedWorkout) {
+      var curBlk = state.loadedWorkout.blocks[state.workoutBlockIdx];
+      if (curBlk && curBlk.cadence) return Number(curBlk.cadence);
+    }
+    var enabled = el('targetRpmToggle') ? Boolean(el('targetRpmToggle').checked) : state.userTargetRpmEnabled;
+    if (!enabled) return 0;
+    var val = el('targetRpmInput') ? Number(el('targetRpmInput').value) : state.userTargetRpm;
+    return (val >= 40 && val <= 160) ? Math.round(val) : 90;
+  }
+
+  function syncTargetRpmTopbarUI() {
+    var enabled = el('targetRpmToggle') ? Boolean(el('targetRpmToggle').checked) : true;
+    state.userTargetRpmEnabled = enabled;
+    if (el('targetRpmInput')) {
+      var v = Math.max(40, Math.min(150, Math.round(Number(el('targetRpmInput').value) || 90)));
+      state.userTargetRpm = v;
+    }
+    if (el('targetRpmStepperWrap')) {
+      el('targetRpmStepperWrap').classList.toggle('is-off', !enabled);
+    }
+    updateCadenceTargetUI();
+  }
+
+  function adjustUserTargetRpm(delta) {
+    if (el('targetRpmToggle') && !el('targetRpmToggle').checked) {
+      el('targetRpmToggle').checked = true;
+    }
+    var cur = el('targetRpmInput') ? (Number(el('targetRpmInput').value) || 90) : (state.userTargetRpm || 90);
+    var next = Math.max(40, Math.min(150, Math.round(cur + delta)));
+    state.userTargetRpm = next;
+    if (el('targetRpmInput')) el('targetRpmInput').value = next;
+    syncTargetRpmTopbarUI();
+  updateErgDeadbandUI();
+    window.SRM.storage.saveSettings();
+  }
+
+  function updateCadenceTargetUI() {
+    var box = el('cadTargetBox');
+    var idleSub = el('mCadIdleSub');
+    var lbl = el('mCadSub');
+    var needle = el('cadNeedle');
+    if (!box || !lbl || !needle) return;
+
+    var tRpm = getEffectiveTargetRpm();
+    if (!tRpm || tRpm <= 0) {
+      box.style.display = 'none';
+      if (idleSub) {
+        idleSub.style.display = 'inline';
+        idleSub.innerHTML = '&nbsp;';
+      }
+      return;
+    }
+
+    box.style.display = 'flex';
+    if (idleSub) idleSub.style.display = 'none';
+
+    var activeCad = state.connected && state.cadence >= 15;
+    var diff = activeCad ? (state.cadence - tRpm) : 0;
+    var diffTxt = activeCad ? (' (' + (diff > 0 ? '+' : '') + diff + ')') : '';
+    lbl.textContent = 'Mål ' + tRpm + diffTxt;
+
+    // Skala: -15 RPM til +15 RPM omkring Mål-RPM (sweetspot ±3 RPM = 20% omkring midten)
+    var clamped = Math.max(-15, Math.min(15, diff));
+    var pct = 50 + (clamped / 15) * 44;
+    needle.style.left = (activeCad ? pct : 50) + '%';
+
+    var absDiff = Math.abs(diff);
+    if (!activeCad) {
+      needle.style.background = 'var(--muted-strong)';
+      lbl.style.color = 'var(--muted)';
+    } else if (absDiff <= 3) {
+      needle.style.background = 'var(--cad)';
+      lbl.style.color = 'var(--cad)';
+    } else if (absDiff <= 7) {
+      needle.style.background = 'var(--warn)';
+      lbl.style.color = 'var(--warn)';
+    } else {
+      needle.style.background = 'var(--bad)';
+      lbl.style.color = 'var(--bad)';
+    }
   }
 
   function refreshTimeCard() {
@@ -170,19 +295,17 @@
         }
       }
     }
-    var timeRunning = Boolean(state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
+    var timeRunning = Boolean(state.connected || state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
     if (el('addMarkerBtn')) el('addMarkerBtn').disabled = !timeRunning;
     if (el('riderMarkerBtn')) el('riderMarkerBtn').disabled = !timeRunning;
 
     if (el('stepCadencePill') && !state.workoutActive) {
       el('stepCadencePill').style.display = 'none';
     }
-    if (el('mCadSub') && !state.workoutActive) {
-      el('mCadSub').classList.remove('has-target-rpm');
-    }
     if (el('mTime') && !state.perfActive) {
       el('mTime').classList.remove('is-word');
     }
+    updateCadenceTargetUI();
 
     if (state.workoutActive && state.loadedWorkout) {
       var curBlk = state.loadedWorkout.blocks[state.workoutBlockIdx];
@@ -191,17 +314,6 @@
       el('mTimeLabel').textContent = 'Protokol (' + (state.workoutBlockIdx + 1) + '/' + state.loadedWorkout.blocks.length + ')';
       el('mTime').textContent = formatTime(leftBlk);
       el('mTimeSub').textContent = curBlk ? (curBlk.label + (curBlk.cadence ? (' • Mål: ' + curBlk.cadence + ' RPM') : '')) : '';
-      if (el('mCadSub') && curBlk) {
-        if (curBlk.cadence) {
-          var cadDiff = state.connected && state.cadence > 10 ? (state.cadence - curBlk.cadence) : null;
-          var diffStr = cadDiff !== null ? (' (' + (cadDiff > 0 ? '+' : '') + cadDiff + ')') : '';
-          el('mCadSub').textContent = 'MÅL: ' + curBlk.cadence + ' RPM' + diffStr;
-          el('mCadSub').classList.add('has-target-rpm');
-        } else {
-          el('mCadSub').textContent = ' ';
-          el('mCadSub').classList.remove('has-target-rpm');
-        }
-      }
       if (el('stepCadencePill')) {
         if (curBlk && curBlk.cadence) {
           var nextRpmTxt = (leftBlk <= 10 && nextBlk && nextBlk.cadence && nextBlk.cadence !== curBlk.cadence)
@@ -371,8 +483,35 @@
     var wkgNow = (state.wattsDisplay / weight).toFixed(2);
     var wkgPeak = (state.peakWatts / weight).toFixed(2);
 
+    // Tidsvægtet effekt-gennemsnit mellem markører (eller fra start af optagelse / første markør i fri ERG)
+    var splitTrackingActive = Boolean(state.recording || state.markers.length > 0 || state.stepActive || state.workoutActive);
+    if (splitTrackingActive && (cadFloat > 5 || wattsFloat > 5 || state.recording)) {
+      state.splitSumW += wattsFloat;
+      state.splitCount += 1;
+      if (state.splitLastMs > 0) {
+        var dtSplit = (now - state.splitLastMs) / 1000;
+        if (dtSplit > 0 && dtSplit <= 4.0) {
+          state.splitEnergyJ += 0.5 * (state.splitLastW + wattsFloat) * dtSplit;
+          state.splitDtS += dtSplit;
+        }
+      }
+      state.splitLastMs = now;
+      state.splitLastW = wattsFloat;
+    } else if (!splitTrackingActive) {
+      state.splitLastMs = 0;
+    }
+
     el('mWatt').textContent = state.wattsDisplay;
-    el('mWattSub').textContent = winSec > 1 ? ('Rå: ' + state.wattsRaw + ' W') : (state.mode + ' aktiv');
+    var rawPart = winSec > 1 ? ('Rå: ' + state.wattsRaw + ' W') : ('1s: ' + state.wattsRaw + ' W');
+    var splitMeanW = splitTrackingActive ? getCurrentSplitMeanWatts() : null;
+    if (state.prevSplitText && now < state.prevSplitUntilMs) {
+      el('mWattSub').innerHTML = escapeHtml(rawPart) + ' &bull; <span class="split-avg-tag">' + escapeHtml(state.prevSplitText) + '</span>';
+    } else if (splitMeanW !== null) {
+      var splitTag = (state.markers.length > 0 ? (state.splitLabelFrom + '→nu: ') : 'Snit: ') + splitMeanW + ' W';
+      el('mWattSub').innerHTML = escapeHtml(rawPart) + ' &bull; <span class="split-avg-tag">' + escapeHtml(splitTag) + '</span>';
+    } else {
+      el('mWattSub').textContent = rawPart;
+    }
     el('mWkg').textContent = wkgNow;
     el('mWkgSub').textContent = 'Peak: ' + wkgPeak + ' W/kg';
     el('mCad').textContent = state.cadence;
@@ -451,18 +590,19 @@
     el('qcOkRate').textContent = totalPolls > 0 ? (Math.round(qcNow.okRatio * 100) + '%') : 'Sim';
 
     var badge = el('qcBadge');
+    var okPctTxt = totalPolls > 0 ? (Math.round(qcNow.okRatio * 100) + '% OK') : 'Sim OK';
     if (qcNow.severity === 'bad') {
-      badge.className = 'badge badge-bad';
+      badge.className = 'value c-qc-bad';
       badge.textContent = 'FEJL';
       el('qcShortText').textContent = qcNow.flags.join(', ');
     } else if (qcNow.severity === 'warn') {
-      badge.className = 'badge badge-warn';
-      badge.textContent = 'ADVARSEL';
+      badge.className = 'value c-qc-warn';
+      badge.textContent = 'OBS';
       el('qcShortText').textContent = qcNow.flags.join(', ');
     } else {
-      badge.className = 'badge badge-ok';
+      badge.className = 'value c-qc-ok';
       badge.textContent = 'OK';
-      el('qcShortText').textContent = 'Målinger stabile (' + hzFormatted + ')';
+      el('qcShortText').textContent = okPctTxt + ' • ' + hzFormatted;
     }
 
     // Under Sprint/All-Out gemmes sprint-data inkl. -0.8s indrulning + 1.5s efter-buffer (POST_TAIL), så 1 Hz slutpakken aldrig mistes!
@@ -614,6 +754,7 @@
     state.currentTestType = testType || 'GENERAL';
     state.samples = [];
     state.markers = [];
+    resetLiveSplitAccumulator('Start', '');
     state.freeLapStage = 1;
     state.peakWatts = 0;
     state.best5sLive = 0;
@@ -688,7 +829,7 @@
     syncWakeLock();
     el('recStartBtn').disabled = false;
     el('recStopBtn').disabled = true;
-    el('addMarkerBtn').disabled = true;
+    el('addMarkerBtn').disabled = !state.connected;
     el('recStateHint').textContent = '(Gemt under Tests)';
     el('recStateHint').style.color = 'var(--muted)';
     refreshTimeCard();
@@ -786,7 +927,7 @@
   }
 
   function addMarker(customLabel) {
-    var timeRunning = Boolean(state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
+    var timeRunning = Boolean(state.connected || state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
     if (!timeRunning) return;
 
     var elapsedNum = 0;
@@ -801,7 +942,14 @@
     var shortLbl = customLabel ? String(customLabel).split('@')[0] : ('M' + mNum);
     var lbl = customLabel || (shortLbl + '@' + elapsed + 's');
 
-    state.markers.push({ elapsed_s: elapsed, label: lbl, watts: state.wattsRaw, stage: state.stepStage || '' });
+    var closedSplitAvg = getCurrentSplitMeanWatts();
+    var closedSummary = '';
+    if (closedSplitAvg !== null && (state.recording || state.markers.length > 0) && state.splitCount >= 2) {
+      closedSummary = state.splitLabelFrom + '→' + shortLbl + ': ' + closedSplitAvg + ' W';
+    }
+    resetLiveSplitAccumulator(shortLbl, closedSummary);
+
+    state.markers.push({ elapsed_s: elapsed, label: lbl, watts: state.wattsRaw, splitAvgW: closedSplitAvg, stage: state.stepStage || '' });
     if (el('markerCount')) el('markerCount').textContent = state.markers.length;
 
     // Gem markøren i det seneste sample hvis optagelse kører og data lige er landet, ellers på næste sample
@@ -834,6 +982,11 @@
       updateMarkerButtonsUI('');
     }, 1100);
 
+    if (closedSummary && el('mWattSub')) {
+      var curWin = Number(el('rollingWindowSelect').value) || 3;
+      var rPrefix = curWin > 1 ? ('Rå: ' + state.wattsRaw + ' W') : ('1s: ' + state.wattsRaw + ' W');
+      el('mWattSub').innerHTML = escapeHtml(rPrefix) + ' &bull; <span class="split-avg-tag">' + escapeHtml(closedSummary) + '</span>';
+    }
     playBeep(1100, 90, 'triangle');
   }
 
@@ -895,7 +1048,7 @@
       ? state.targetWatts
       : (mode === 'MANUAL' ? ('B' + state.manualBrake) : (mode === 'PERF' ? 'MAX' : 'FRI'));
     el('mStageSub').textContent = mode === 'ERG'
-      ? 'Fast mål'
+      ? ('Fast mål låst (' + state.targetWatts + ' W)')
       : (mode === 'PERF'
         ? 'Sprint / All-Out'
         : (mode === 'MANUAL'
@@ -974,6 +1127,17 @@
     }
   }
 
+  function updateErgDeadbandUI() {
+    var pct = el('ergDeadbandSelect') ? (Number(el('ergDeadbandSelect').value) || 5) : (state.ergDeadbandPct || 5);
+    state.ergDeadbandPct = Math.max(2, Math.min(12, pct));
+    var tolW = Math.max(5, Math.round(state.targetWatts * (state.ergDeadbandPct / 100)));
+    if (el('ergDeadbandInfo')) {
+      el('ergDeadbandInfo').textContent = 'Ro-zone: ±' + tolW + ' W (' + (state.targetWatts - tolW) + '–' + (state.targetWatts + tolW) + ' W)';
+    }
+    window.SRM.charts.updateTargetAccuracyUI(state);
+    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+  }
+
   function setTargetWatts(w) {
     var nextW = Math.max(20, Math.min(1500, Math.round(w)));
     var jumpW = Math.abs(nextW - state.targetWatts);
@@ -994,10 +1158,14 @@
     }
     state.targetWatts = nextW;
     el('manualWatt').value = state.targetWatts;
-    if (state.mode === 'ERG') el('mTarget').textContent = state.targetWatts;
+    if (state.mode === 'ERG') {
+      el('mTarget').textContent = state.targetWatts;
+      if (!state.stepActive && !state.workoutActive) {
+        el('mStageSub').textContent = 'Fast mål låst (' + state.targetWatts + ' W)';
+      }
+    }
     updateErgLockButtonUI(false);
-    window.SRM.charts.updateTargetAccuracyUI(state);
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    updateErgDeadbandUI();
   }
 
   async function stopStepTest(autoStopRec, switchToCooldown) {
@@ -1809,7 +1977,7 @@
       setTargetWatts(blk.startW);
     }
     el('mStageSub').textContent = blk.label || ('Blok ' + (idx + 1));
-    if (el('mCadSub')) el('mCadSub').textContent = blk.cadence ? ('Mål: ' + blk.cadence + ' RPM') : '\u00a0';
+    updateCadenceTargetUI();
     var totS = window.SRM.workout.totalDurationSec(state.loadedWorkout);
     el('stepBannerInfo').textContent =
       'Tid ' + formatTime(state.workoutTotalElapsedS) + ' / ' + formatTime(totS) +
@@ -1828,7 +1996,7 @@
     el('workoutNextBtn').disabled = true;
     state._lastStageStatNum = 0;
     state._lastStageStatMs = 0;
-    if (el('mCadSub')) { el('mCadSub').textContent = '\u00a0'; el('mCadSub').classList.remove('has-target-rpm'); }
+    updateCadenceTargetUI();
     if (el('stepCadencePill')) el('stepCadencePill').style.display = 'none';
     updateErgLockButtonUI(false);
     if (autoSave && el('autoRecWorkout').checked && state.recording) {
@@ -1955,6 +2123,7 @@
     }
     sec.style.display = 'block';
     var top3 = all.slice(0, 3);
+    if (el('recentTestsCount')) el('recentTestsCount').textContent = Math.min(all.length, 3);
     var html = '';
     for (var i = 0; i < top3.length; i++) {
       var t = top3[i];
@@ -2123,11 +2292,12 @@
   }
 
   function switchView(view) {
-    el('viewLive').style.display = view === 'live' ? 'block' : 'none';
+    el('viewLive').style.display = view === 'live' ? '' : 'none';
     el('viewTests').style.display = view === 'tests' ? 'block' : 'none';
     el('navLiveBtn').classList.toggle('active', view === 'live');
     el('navTestsBtn').classList.toggle('active', view === 'tests');
     if (view === 'tests') renderTestsList();
+    else setTimeout(redrawAllVisibleCharts, 20);
   }
 
   // Event bindings
@@ -2279,6 +2449,28 @@
     if (next) playBeep(880, 90, 'sine');
   });
 
+  if (el('targetRpmToggle')) {
+    el('targetRpmToggle').addEventListener('change', function () {
+      syncTargetRpmTopbarUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('targetRpmInput')) {
+    el('targetRpmInput').addEventListener('input', function () {
+      updateCadenceTargetUI();
+    });
+    el('targetRpmInput').addEventListener('change', function () {
+      syncTargetRpmTopbarUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
+  if (el('rpmMinusBtn')) {
+    el('rpmMinusBtn').addEventListener('click', function () { adjustUserTargetRpm(-2); });
+  }
+  if (el('rpmPlusBtn')) {
+    el('rpmPlusBtn').addEventListener('click', function () { adjustUserTargetRpm(2); });
+  }
+
   el('athleteWeight').addEventListener('change', window.SRM.storage.saveSettings);
   el('rollingWindowSelect').addEventListener('change', window.SRM.storage.saveSettings);
   if (el('ftpInput')) {
@@ -2287,11 +2479,16 @@
   if (el('showHrToggle')) {
     el('showHrToggle').addEventListener('change', function () {
       applyShowHrUI();
+  syncTargetRpmTopbarUI();
       window.SRM.storage.saveSettings();
     });
   }
   if (el('seeAllTestsLink')) {
-    el('seeAllTestsLink').addEventListener('click', function () { switchView('tests'); });
+    el('seeAllTestsLink').addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      switchView('tests');
+    });
   }
   if (el('recentTestsList')) {
     el('recentTestsList').addEventListener('click', async function (e) {
@@ -2429,6 +2626,13 @@
   }
   el('abortPerfBtn').addEventListener('click', function () { abortPerfProtocol(false); });
   el('closeLiveResultBtn').addEventListener('click', function () { hidePreviousTestBanner(false); });
+
+  if (el('ergDeadbandSelect')) {
+    el('ergDeadbandSelect').addEventListener('change', function () {
+      updateErgDeadbandUI();
+      window.SRM.storage.saveSettings();
+    });
+  }
 
   el('applyWattBtn').addEventListener('click', function () {
     lockManualErgWatts(Number(el('manualWatt').value));
@@ -2605,10 +2809,39 @@
     });
   }
 
-  el('qcToggleHeader').addEventListener('click', function () {
-    var open = el('qcBody').classList.toggle('open');
-    el('qcChevron').innerHTML = open ? '&#9650; Luk' : '&#9660; Detaljer';
+  function toggleQcDrawer(forceState) {
+    var drawer = el('qcBody');
+    var card = el('qcToggleHeader');
+    if (!drawer || !card) return;
+    var open = typeof forceState === 'boolean' ? forceState : !drawer.classList.contains('open');
+    drawer.classList.toggle('open', open);
+    card.classList.toggle('qc-open', open);
+    card.setAttribute('aria-expanded', open ? 'true' : 'false');
+    setTimeout(redrawAllVisibleCharts, 20);
+  }
+  el('qcToggleHeader').addEventListener('click', function () { toggleQcDrawer(); });
+  el('qcToggleHeader').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      toggleQcDrawer();
+    }
   });
+  if (el('closeQcDrawerBtn')) {
+    el('closeQcDrawerBtn').addEventListener('click', function () { toggleQcDrawer(false); });
+  }
+
+  if (typeof ResizeObserver !== 'undefined' && canvas && canvas.parentElement) {
+    var chartRo = new ResizeObserver(function () {
+      if (_resizeRaf) return;
+      _resizeRaf = true;
+      var raf = window.requestAnimationFrame || function (cb) { return setTimeout(cb, 16); };
+      raf(function () {
+        _resizeRaf = false;
+        redrawAllVisibleCharts();
+      });
+    });
+    chartRo.observe(canvas.parentElement);
+  }
 
   function selectSettingsTab(tab) {
     if (el('sTabHardware')) el('sTabHardware').classList.toggle('active', tab === 'hardware');
@@ -2871,7 +3104,13 @@
         updateManualBrakeUI();
         window.SRM.storage.saveSettings();
       }
-    } else if ((e.key === 'm' || e.key === 'M') && (state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive)) {
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      adjustUserTargetRpm(-2);
+    } else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      adjustUserTargetRpm(2);
+    } else if ((e.key === 'm' || e.key === 'M') && (state.connected || state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive)) {
       addMarker();
     } else if ((e.key === 'n' || e.key === 'N') && state.stepActive) {
       advanceStepStage();
@@ -2925,7 +3164,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.21.0',
+      appVersion: '9.24.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });
