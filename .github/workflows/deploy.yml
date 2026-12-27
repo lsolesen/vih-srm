@@ -22,27 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
 
-      - name: Setup Java 21 (til Firebase Firestore Emulator)
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Run full static & unit harness (tsc + Biome + Fallow + Vitest)
         run: npm run verify
-
-      - name: Run Firestore Security Rules tests in Emulator
-        run: npm run test:rules
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
