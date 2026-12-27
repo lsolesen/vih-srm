@@ -37,6 +37,7 @@
  * @property {number | string} step_elapsed_s - Tid inde i aktuelt trin/sprint (sekunder, eller '' i fri kørsel).
  * @property {ErgometerMode} mode - Aktiv bremsetilstand på måletidspunktet.
  * @property {number | string} target_watts - Mål-effekt i ERG-mode (eller '' i ikke-ERG).
+ * @property {number | string} [target_cadence] - Valgt Mål-RPM (eller '' hvis slået fra).
  * @property {number} watts - Målt effekt i Watt (1 Hz SRM krankmåling).
  * @property {number} watts_rolling - Glattet effekt på skærmen (1s, 3s eller 5s tidsvægtet gns.).
  * @property {number} w_per_kg - Relativ effekt i W/kg.

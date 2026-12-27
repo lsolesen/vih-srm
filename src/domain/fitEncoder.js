@@ -80,6 +80,7 @@ export function serializeSamplesToCSV(samples) {
     'step_elapsed_s',
     'mode',
     'target_watts',
+    'target_cadence',
     'watts',
     'watts_rolling',
     'w_per_kg',

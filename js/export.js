@@ -37,7 +37,7 @@
       return;
     }
     var headers = [
-      'timestamp_ms','elapsed_s','step_elapsed_s','mode','target_watts',
+      'timestamp_ms','elapsed_s','step_elapsed_s','mode','target_watts', 'target_cadence',
       'watts','watts_rolling','w_per_kg','cadence_est','hr_bpm',
       'raw_0x13_a','raw_0x13_b_flywheel','raw_0x14_a','brake_0x23',
       'comms_ok','qc_severity','qc_flags','stage','marker'

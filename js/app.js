@@ -568,6 +568,7 @@
       step_elapsed_s: state.stepActive ? state.stepSecElapsedInStage : (state.workoutActive ? state.workoutSecInBlock : ''),
       mode: state.mode,
       target_watts: state.mode === 'ERG' ? state.targetWatts : '',
+      target_cadence: getEffectiveTargetRpm() || '',
       watts: Number(wattsFloat.toFixed(1)),
       watts_rolling: state.wattsDisplay,
       w_per_kg: Number((wattsFloat / weight).toFixed(2)),
