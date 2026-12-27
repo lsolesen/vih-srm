@@ -1841,3 +1841,74 @@ body.rider-mode .cad-mini-gauge .cad-needle {
   width: 10px;
   margin-left: -5px;
 }
+
+
+/* v9.26.2 Compact Recording Card & Strict 1-Screen Rider Mode */
+.rec-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.rec-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+.rec-inline-stats {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.rec-inline-stats strong {
+  color: var(--text);
+}
+
+/* Lås Atlet-view (F) til præcis én skærmhøjde uden scroll */
+body.rider-mode {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  overflow: hidden !important;
+  padding: 0.55rem 0.9rem !important;
+}
+body.rider-mode .container,
+body.rider-mode #viewLive,
+body.rider-mode .cockpit-split,
+body.rider-mode .cockpit-main,
+body.rider-mode .chart-main-card,
+body.rider-mode .chart-canvas-fill {
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+body.rider-mode .rider-topbar {
+  padding: 0.42rem 0.75rem !important;
+  flex-shrink: 0;
+}
+body.rider-mode .metrics {
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)) !important;
+  gap: 0.55rem !important;
+  flex-shrink: 0;
+}
+body.rider-mode .metric {
+  padding: 0.5rem 0.5rem !important;
+}
+body.rider-mode .metric .label {
+  font-size: 0.8rem !important;
+}
+body.rider-mode .metric .value {
+  font-size: clamp(2.0rem, 3.4vw, 3.4rem) !important;
+  line-height: 1.08;
+}
+body.rider-mode .metric .sub {
+  font-size: 0.82rem !important;
+}
+body.rider-mode canvas#chart {
+  min-height: 140px !important;
+  height: 100% !important;
+}
+body.rider-mode canvas#stepCanvas {
+  height: 120px !important;
+  flex-shrink: 0;
+}

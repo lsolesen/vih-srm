@@ -286,28 +286,28 @@
           <div class="controls-grid">
         <!-- OPTAGELSE & KLADDESIKRING -->
         <section class="card recording-card">
-          <h2>Optagelse, Markør &amp; Eksport</h2>
-          <div class="field" style="margin-bottom: 0.65rem;">
-            <label for="testNameInput">Navn på testgang / Atlet</label>
-            <input id="testNameInput" class="wide" type="text" placeholder="F.eks. Submax VO2 - Anders eller Wingate - Mads" />
+          <h2>Optagelse &amp; Markør</h2>
+          <div class="rec-meta-row">
+            <div class="field" style="flex:1.4; min-width:150px;">
+              <label for="testNameInput">Navn på testgang / Atlet</label>
+              <input id="testNameInput" class="wide" type="text" placeholder="F.eks. Submax VO2 - Anders" />
+            </div>
+            <div class="field" style="flex:1; min-width:120px;">
+              <label for="classGroupInput">Hold / Klasse</label>
+              <input id="classGroupInput" class="wide" type="text" placeholder="F.eks. Idræt B" />
+            </div>
           </div>
-          <div class="row" style="margin-bottom: 0.65rem;">
-            <button id="recStartBtn" type="button" class="btn-danger">&#9679; Start Optagelse</button>
-            <button id="recStopBtn" type="button" disabled>&#9632; Stop &amp; Gem</button>
-            <button id="addMarkerBtn" type="button" disabled title="Sætter tidsmarkør i data (Genvej: M)">+ Markør (M)</button>
-          </div>
-          <div class="row" style="margin-bottom: 0.5rem;">
-            <button id="exportLiveFitBtn" type="button" class="btn-primary" disabled>Download FIT</button>
-            <button id="exportLiveJsonBtn" type="button" disabled>Download JSON</button>
-            <button id="exportLiveCsvBtn" type="button" disabled>Download CSV</button>
-          </div>
-          <div class="hint">
-            Datapunkter: <strong id="sampleCount" style="color:var(--text);">0</strong> &bull;
-            Markører: <strong id="markerCount" style="color:var(--text);">0</strong>
-            <span id="recStateHint" style="margin-left:0.4rem;">(Ikke aktiv)</span>
-          </div>
-          <div class="hint">
-            <strong>Auto-kladde aktiv:</strong> Sikkerhedskopieres hvert 4. sekund under optagelse.
+          <div class="rec-action-row">
+            <div class="row" style="gap:0.4rem;">
+              <button id="recStartBtn" type="button" class="btn-danger">&#9679; Start</button>
+              <button id="recStopBtn" type="button" disabled>&#9632; Stop &amp; Gem</button>
+              <button id="addMarkerBtn" type="button" disabled title="Sætter tidsmarkør i data (Genvej: M)">+ Markør (M)</button>
+            </div>
+            <div class="rec-inline-stats" title="Auto-kladde sikkerhedskopieres hvert 4. sekund under optagelse">
+              Data: <strong id="sampleCount">0</strong> &bull;
+              Markør: <strong id="markerCount">0</strong>
+              <span id="recStateHint">(Klar)</span>
+            </div>
           </div>
           <details id="recentTestsSection" class="recent-tests-details" style="display: none;">
             <summary class="recent-tests-summary">

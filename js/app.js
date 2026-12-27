@@ -777,9 +777,9 @@
     el('recStartBtn').disabled = true;
     el('recStopBtn').disabled = false;
     el('addMarkerBtn').disabled = false;
-    el('exportLiveFitBtn').disabled = true;
-    el('exportLiveJsonBtn').disabled = true;
-    el('exportLiveCsvBtn').disabled = true;
+    if (el('exportLiveFitBtn')) el('exportLiveFitBtn').disabled = true;
+    if (el('exportLiveJsonBtn')) el('exportLiveJsonBtn').disabled = true;
+    if (el('exportLiveCsvBtn')) el('exportLiveCsvBtn').disabled = true;
     el('recStateHint').textContent = '(● Optager: ' + state.currentTestName + ')';
     el('recStateHint').style.color = '#4ade80';
     refreshTimeCard();
@@ -841,9 +841,9 @@
     await window.SRM.storage.clearActiveDraft();
 
     if (state.samples.length > 0) {
-      el('exportLiveFitBtn').disabled = false;
-      el('exportLiveJsonBtn').disabled = false;
-      el('exportLiveCsvBtn').disabled = false;
+      if (el('exportLiveFitBtn')) el('exportLiveFitBtn').disabled = false;
+      if (el('exportLiveJsonBtn')) el('exportLiveJsonBtn').disabled = false;
+      if (el('exportLiveCsvBtn')) el('exportLiveCsvBtn').disabled = false;
       var record = buildTestRecordFromCurrentState(extraMeta);
       await window.SRM.storage.saveTestRecord(record);
       if (window.SRM && window.SRM.harness && window.SRM.harness.ui && window.SRM.harness.ui.syncRecordIfTeacherSignedIn) {
@@ -2909,15 +2909,15 @@
   el('recStopBtn').addEventListener('click', function () { stopUserSessionAndSave(); });
   el('addMarkerBtn').addEventListener('click', function () { addMarker(); });
 
-  el('exportLiveFitBtn').addEventListener('click', function () {
+  if (el('exportLiveFitBtn')) el('exportLiveFitBtn').addEventListener('click', function () {
     var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
     window.SRM.exporter.downloadFIT(safe + '.fit', buildTestRecordFromCurrentState());
   });
-  el('exportLiveJsonBtn').addEventListener('click', function () {
+  if (el('exportLiveJsonBtn')) el('exportLiveJsonBtn').addEventListener('click', function () {
     var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
     window.SRM.exporter.downloadTestJSON(safe + '.json', buildTestRecordFromCurrentState());
   });
-  el('exportLiveCsvBtn').addEventListener('click', function () {
+  if (el('exportLiveCsvBtn')) el('exportLiveCsvBtn').addEventListener('click', function () {
     var safe = (state.currentTestName || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
     window.SRM.exporter.downloadCSV(safe + '.csv', state.samples);
   });
