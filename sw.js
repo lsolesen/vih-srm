@@ -1,9 +1,10 @@
-const APP_VERSION = '9.24.0';
+const APP_VERSION = '9.26.1';
 const CACHE_NAME = 'srm-ergometer-lab-v' + APP_VERSION;
 const ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './src/styles/tokens.css',
   './css/styles.css',
   './js/utils.js',
   './js/audio.js',

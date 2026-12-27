@@ -1,0 +1,159 @@
+/**
+ * SRM Ergometer Lab – Design Tokens (Single Source of Truth)
+ * Alle nye UI-komponenter i src/ui/ SKAL bruge disse CSS custom properties.
+ * Ingen rå hex-koder eller tilfældige pixel-værdier i komponent-CSS!
+ */
+
+:root,
+:root[data-skin="lab"][data-theme="dark"] {
+  /* Farver – Overflader & Tekst */
+  --color-bg: #0f172a;
+  --color-surface: #0f172a;
+  --color-card: #1e293b;
+  --color-card-sunken: #0b1220;
+  --color-border: #334155;
+  --color-grid-line: #1e293b;
+
+  --color-text: #f8fafc;
+  --color-text-soft: #cbd5e1;
+  --color-text-muted: #94a3b8;
+  --color-text-muted-strong: #64748b;
+  --color-text-on-accent: #ffffff;
+
+  /* Farver – Domæne & Semantik */
+  --color-primary: #0284c7;
+  --color-watt: #38bdf8;
+  --color-cadence: #4ade80;
+  --color-hr: #fb7185;
+  --color-wkg: #c084fc;
+  --color-success: #16a34a;
+  --color-warn: #f59e0b;
+  --color-warn-strong: #d97706;
+  --color-danger: #ef4444;
+  --color-danger-strong: #dc2626;
+  --color-purple-strong: #7e22ce;
+  --color-target-line: rgba(248, 250, 252, 0.92);
+
+  /* Status-baggrunde (bannere & badges) */
+  --color-ok-subtle: rgba(74, 222, 128, 0.16);
+  --color-warn-subtle: rgba(245, 158, 11, 0.16);
+  --color-danger-subtle: rgba(239, 68, 68, 0.16);
+  --color-info-subtle: rgba(56, 189, 248, 0.14);
+
+  /* Skygger */
+  --shadow-card: none;
+  --shadow-elevated: 0 4px 14px rgba(2, 6, 23, 0.45);
+  --shadow-focus-ring: 0 0 0 2px var(--color-watt);
+}
+
+:root[data-skin="lab"][data-theme="light"] {
+  --color-bg: #f1f5f9;
+  --color-surface: #f8fafc;
+  --color-card: #ffffff;
+  --color-card-sunken: #f8fafc;
+  --color-border: #cbd5e1;
+  --color-grid-line: #e2e8f0;
+
+  --color-text: #0f172a;
+  --color-text-soft: #334155;
+  --color-text-muted: #64748b;
+  --color-text-muted-strong: #475569;
+  --color-text-on-accent: #ffffff;
+
+  --color-primary: #0284c7;
+  --color-watt: #0284c7;
+  --color-cadence: #16a34a;
+  --color-hr: #e11d48;
+  --color-wkg: #7c3aed;
+  --color-success: #16a34a;
+  --color-warn: #d97706;
+  --color-warn-strong: #b45309;
+  --color-danger: #dc2626;
+  --color-danger-strong: #b91c1c;
+  --color-purple-strong: #6d28d9;
+  --color-target-line: rgba(15, 23, 42, 0.85);
+
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-skin="srm"][data-theme="dark"] {
+  --color-bg: #0a0a0c;
+  --color-surface: #111115;
+  --color-card: #16161b;
+  --color-card-sunken: #0e0e12;
+  --color-border: #2c2c35;
+  --color-grid-line: #23232b;
+
+  --color-text: #fafafa;
+  --color-text-soft: #d4d4d8;
+  --color-text-muted: #a1a1aa;
+  --color-text-muted-strong: #71717a;
+
+  --color-primary: #dc2626;
+  --color-watt: #f59e0b;
+  --color-cadence: #22c55e;
+  --color-hr: #f43f5e;
+  --color-wkg: #a78bfa;
+  --color-warn: #f97316;
+  --color-danger: #ef4444;
+  --color-target-line: rgba(250, 250, 250, 0.92);
+  --shadow-card: none;
+}
+
+:root[data-skin="srm"][data-theme="light"] {
+  --color-bg: #f6f4f0;
+  --color-surface: #f8f6f2;
+  --color-card: #ffffff;
+  --color-card-sunken: #faf8f5;
+  --color-border: #ddd6cc;
+  --color-grid-line: #e7e2da;
+
+  --color-text: #18181b;
+  --color-text-soft: #3f3f46;
+  --color-text-muted: #71717a;
+  --color-text-muted-strong: #52525b;
+
+  --color-primary: #dc2626;
+  --color-watt: #ea580c;
+  --color-cadence: #15803d;
+  --color-hr: #e11d48;
+  --color-wkg: #6d28d9;
+  --color-warn: #d97706;
+  --color-danger: #b91c1c;
+  --color-target-line: rgba(24, 24, 27, 0.85);
+  --shadow-card: 0 1px 3px rgba(24, 24, 27, 0.07);
+}
+
+/* Skalaer for Spacing, Radius & Typografi (fælles for alle skins/temaer) */
+:root {
+  /* Spacing */
+  --space-1: 0.25rem; /* 4px */
+  --space-2: 0.5rem; /* 8px */
+  --space-3: 0.75rem; /* 12px */
+  --space-4: 1rem; /* 16px */
+  --space-5: 1.25rem; /* 20px */
+  --space-6: 1.5rem; /* 24px */
+
+  /* Border-radius */
+  --radius-xs: 5px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+
+  /* Typografi */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 0.73rem;
+  --text-sm: 0.82rem;
+  --text-base: 0.9rem;
+  --text-lg: 1.05rem;
+  --text-metric: 1.62rem;
+  --text-rider-metric: clamp(2.8rem, 4.6vw, 4.5rem);
+
+  /* Layout-bredder */
+  --layout-max-width: 1900px;
+}

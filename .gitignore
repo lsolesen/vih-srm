@@ -1,2 +1,10 @@
 node_modules/
 dist/
+playwright-report/
+test-results/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.env
+.env.local
+.fallow/

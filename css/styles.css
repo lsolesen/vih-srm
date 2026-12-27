@@ -87,6 +87,30 @@
   --shadow: 0 1px 3px rgba(24, 24, 27, 0.07);
 }
 
+/* v9.26 Token-harmonisering: Kobler legacy tema-variabler direkte til src/styles/tokens.css */
+:root,
+:root[data-skin][data-theme] {
+  --bg: var(--color-bg);
+  --card: var(--color-card);
+  --card-dark: var(--color-card-sunken);
+  --surface: var(--color-surface);
+  --border: var(--color-border);
+  --text: var(--color-text);
+  --text-soft: var(--color-text-soft);
+  --muted: var(--color-text-muted);
+  --muted-strong: var(--color-text-muted-strong);
+  --primary: var(--color-primary);
+  --watt: var(--color-watt);
+  --cad: var(--color-cadence);
+  --warn: var(--color-warn);
+  --bad: var(--color-danger);
+  --hr: var(--color-hr);
+  --purple: var(--color-wkg);
+  --grid-line: var(--color-grid-line);
+  --target-line: var(--color-target-line);
+  --shadow: var(--shadow-card);
+}
+
 * { box-sizing: border-box; }
 
 body {

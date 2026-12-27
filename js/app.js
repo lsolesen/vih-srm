@@ -846,6 +846,9 @@
       el('exportLiveCsvBtn').disabled = false;
       var record = buildTestRecordFromCurrentState(extraMeta);
       await window.SRM.storage.saveTestRecord(record);
+      if (window.SRM && window.SRM.harness && window.SRM.harness.ui && window.SRM.harness.ui.syncRecordIfTeacherSignedIn) {
+        window.SRM.harness.ui.syncRecordIfTeacherSignedIn(record).catch(function () {});
+      }
       await updateNavTestCount();
       showLiveSummaryBanner(record);
       return record;
@@ -3164,7 +3167,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.24.0',
+      appVersion: '9.26.1',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });

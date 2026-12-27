@@ -1,14 +1,98 @@
 {
+  "$schema": "./node_modules/fallow/schema.json",
+  "entry": [
+    "sw.js",
+    "vitest.rules.config.js",
+    "tests/**/*.test.js",
+    "tests/**/*.spec.js"
+  ],
   "ignorePatterns": [
-    "node_modules/**",
+    "js/**",
     "dist/**",
-    "build/**",
-    "tests/**",
     "setup-harness.mjs"
   ],
   "rules": {
-    "unusedExports": "warn",
-    "unusedFiles": "warn",
-    "circularDependencies": "error"
+    "circular-dependency": "error",
+    "boundary-violation": "error",
+    "unused-exports": "warn",
+    "unused-files": "warn"
+  },
+  "duplicates": {
+    "minLines": 15
+  },
+  "health": {
+    "maxCrap": 0,
+    "maxCyclomatic": 35,
+    "maxCognitive": 70
+  },
+  "boundaries": {
+    "zones": [
+      {
+        "name": "entry",
+        "patterns": [
+          "src/index.js"
+        ]
+      },
+      {
+        "name": "ui",
+        "patterns": [
+          "src/ui/**"
+        ]
+      },
+      {
+        "name": "data",
+        "patterns": [
+          "src/data/**"
+        ]
+      },
+      {
+        "name": "domain",
+        "patterns": [
+          "src/domain/**"
+        ]
+      },
+      {
+        "name": "types",
+        "patterns": [
+          "src/types.js"
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "from": "entry",
+        "allow": [
+          "ui",
+          "data",
+          "domain",
+          "types"
+        ]
+      },
+      {
+        "from": "ui",
+        "allow": [
+          "data",
+          "domain",
+          "types"
+        ]
+      },
+      {
+        "from": "data",
+        "allow": [
+          "domain",
+          "types"
+        ]
+      },
+      {
+        "from": "domain",
+        "allow": [
+          "types"
+        ]
+      },
+      {
+        "from": "types",
+        "allow": []
+      }
+    ]
   }
 }

@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function belongsToSchool(schoolId) {
+      return isSignedIn() && (
+        request.auth.token.schoolId == schoolId ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == schoolId
+        )
+      );
+    }
+
+    function isValidErgometerTest(schoolId) {
+      let d = request.resource.data;
+      return d.schoolId == schoolId
+        && d.createdByUid is string
+        && d.name is string
+        && d.name.size() >= 1 && d.name.size() <= 140
+        && d.testType in ['GENERAL', 'STEP_SUBMAX', 'STEP_MAX', 'WORKOUT', 'PEAK_6S', 'WINGATE_30', 'ALLOUT_5M']
+        && d.athleteWeightKg is number
+        && d.athleteWeightKg >= 25 && d.athleteWeightKg <= 250
+        && d.avgWatts is number && d.avgWatts >= 0 && d.avgWatts <= 3000
+        && d.peakWatts is number && d.peakWatts >= 0 && d.peakWatts <= 4000
+        && d.createdAtMs is number
+        && d.schemaVersion == 1;
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /schools/{schoolId}/ergometerTests/{testId} {
+      allow read: if belongsToSchool(schoolId);
+      allow create: if belongsToSchool(schoolId)
+        && request.resource.data.createdByUid == request.auth.uid
+        && isValidErgometerTest(schoolId);
+      allow update: if belongsToSchool(schoolId)
+        && resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && isValidErgometerTest(schoolId);
+      allow delete: if belongsToSchool(schoolId)
+        && (resource.data.createdByUid == request.auth.uid || request.auth.token.role == 'admin');
+
+      match /sampleChunks/{chunkId} {
+        allow read: if belongsToSchool(schoolId);
+        allow create, update: if belongsToSchool(schoolId)
+          && request.resource.data.schoolId == schoolId
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.seq is int
+          && request.resource.data.samples is list
+          && request.resource.data.samples.size() <= 500;
+        allow delete: if belongsToSchool(schoolId)
+          && (resource.data.createdByUid == request.auth.uid || request.auth.token.role == 'admin');
+      }
+    }
+  }
+}

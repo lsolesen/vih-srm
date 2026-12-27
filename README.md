@@ -1,9 +1,10 @@
-# SRM Ergometer Lab PWA (v9.24.0)
+# SRM Ergometer Lab PWA (v9.26.1 – AI & Test Harness Edition)
 
-Browserbaseret laboratorie-PWA (Vanilla JS/CSS, 0 eksterne afhængigheder) til styring, kalibreringstjek og højpræcisions-dataopsamling på **SRM High Performance Ergometer** via Web Serial (`COM3`, 19200 baud).
+Browserbaseret laboratorie-PWA (Vanilla JS + HTML + Firestore-ready) til styring, kalibreringstjek og højpræcisions-dataopsamling på **SRM High Performance Ergometer** via Web Serial (`COM3`, 19200 baud).
 
-## Højdepunkter i v9.24.0
-- **Ro-bånd (ERG Deadband %) & Forsinkelsesfri Stand/Cadence-regulering**: Indstilleligt ERG Ro-bånd i `%` (standard `±5 %` i Fri ERG, valgbart `±3 % .. ±8 %`), hvor magnetbremsen låses helt roligt uden unødig mikro-jagt.
-- **Hurtig Spin-up & Kadenceskift uden +150 W overshoot**: Svinghjuls-feedforward regner med live ufiltreret svinghjulsfart under acceleration, spin-up-loftet dækker nu op til `80 RPM` / `20s`, og ved stående tråd eller kadenceløft fryses `ergITrim` tæt på det lærte leje med 3 sekunders re-lås, så forsinket under-/overshoot undgås.
-- **Tydeligt Mål-bånd på Live-grafen i Dark & Light Mode**: Dobbelt-kontrasteret grønt målbånd med stiplede øvre/nedre grænselinjer, glødende centerlinje og badge (`Mål 170 W (±5%)`), der matcher det valgte ERG Ro-bånd 1:1.
-- **Passivt Zero-Offset Tjek kun i friktionsfri hvile**: Register `0x05` aflæses kun som gyldigt Zero-Offset når kranken og svinghjulet står stille (eller opdateres automatisk når pedalerne er ubelastede), så pedaltryk ved tilslutning ikke giver falske `ZERO_OFFSET_DRIFT`-advarsler.
+## 5-Lags AI & Test Harness (v9.26.1)
+- **Lag 1 – Vite & Samlet Kvalitetskommando (`package.json` + `vite.config.js`)**: `npm run verify` kører JSDoc/TypeScript-tjek, Biome lint, Fallow arkitektur-audit og Vitest unit-tests i ét hug. Eksisterende views i `js/` og `css/` kopieres intakt med over i `dist/` (Strangler Fig-migrering uden nedetid).
+- **Lag 2 – Usynlig Typesikkerhed (`jsconfig.json` + `src/types.js`)**: Ren Vanilla JS kontrolleret med `tsc --noEmit` (`checkJs: true`) og fulde JSDoc `@typedef`-kontrakter for både SRM-telemetri og Firestore-dokumenter.
+- **Lag 3 – Kodekvalitet & 3-Lags Grænser (`biome.json` + `.fallowrc.json`)**: Tydelig opdeling i `src/domain/` (ren fysik/fysiologi), `src/data/` (Firestore med `persistentLocalCache()` og filtrerede `getDocs`-queries) og `src/ui/` (DOM med CSS-tokens).
+- **Lag 4 – Design Tokens (`src/styles/tokens.css`)**: Alle farver, spacing, border-radius, skygger og typografi udtrukket til CSS custom properties på tværs af Dark/Light og Lab/SRM-skins.
+- **Lag 5 – Test-Harness & CI/CD Deploy Gate (`Vitest` + `Firebase Emulator` + `Playwright` + `.github/workflows/deploy.yml`)**: Blokerer automatisk deploy til GitHub Pages, hvis typecheck, lint, arkitekturgrænser, unit-tests, `firestore.rules`-sikkerhedstests eller Playwright smoke-test fejler.

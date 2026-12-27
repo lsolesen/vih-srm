@@ -1,22 +1,37 @@
 {
-  "name": "vih-vo2-laktat-lab",
+  "name": "srm-ergometer-lab-pwa",
+  "version": "9.26.1",
   "private": true,
-  "version": "1.74.0",
-  "description": "VO2max, trappetest og laktat-analyseværktøj til Vejle Idrætshøjskole (Vanilla HTML, CSS, JS)",
   "type": "module",
+  "description": "Laboratoriestyring, trappetest, Wingate og sprint-analyse til SRM High Performance Ergometer med AI & Test Harness.",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview --host",
-    "test": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs",
-    "tests": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs",
+    "preview": "vite preview",
     "typecheck": "tsc -p jsconfig.json --noEmit",
-    "lint": "biome check .",
-    "lint:fix": "biome check --write .",
-    "audit": "fallow audit",
-    "verify": "npm run typecheck && npm run lint && npm run audit && npm test"
+    "lint": "biome check src tests playwright.config.js vite.config.js",
+    "format": "biome format --write src tests playwright.config.js vite.config.js",
+    "audit:arch": "fallow",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:rules": "firebase emulators:exec --only firestore,auth \"vitest run -c vitest.rules.config.js\"",
+    "test:e2e": "playwright test",
+    "clean": "find . \\( -path ./node_modules -o -path ./.git \\) -prune -o -type f -name '*Zone.Identifier' -exec rm -vf {} +",
+    "verify": "npm run typecheck && npm run lint && npm run audit:arch && npm run test"
+  },
+  "dependencies": {
+    "firebase": "^11.1.0"
   },
   "devDependencies": {
-    "vite": "^5.4.11"
+    "@biomejs/biome": "^1.9.4",
+    "@firebase/rules-unit-testing": "^4.0.0",
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "fallow": "^3.59.1",
+    "firebase-tools": "^13.29.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vite-plugin-static-copy": "^2.2.0",
+    "vitest": "^2.1.8"
   }
 }

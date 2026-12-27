@@ -31,6 +31,11 @@
   }
 
   function downloadCSV(filename, samples) {
+    if (window.SRM && window.SRM.harness && window.SRM.harness.domain && window.SRM.harness.domain.serializeSamplesToCSV) {
+      var csvFast = window.SRM.harness.domain.serializeSamplesToCSV(samples);
+      triggerBlobDownload(new Blob([csvFast], { type: 'text/csv;charset=utf-8;' }), filename);
+      return;
+    }
     var headers = [
       'timestamp_ms','elapsed_s','step_elapsed_s','mode','target_watts',
       'watts','watts_rolling','w_per_kg','cadence_est','hr_bpm',
@@ -63,7 +68,7 @@
     var payload = {
       schema: 'srm-ergometer-lab-test/v1',
       app: 'SRM Ergometer Lab PWA',
-      version: '9.24.0',
+      version: '9.26.1',
       exportedAt: new Date().toISOString(),
       calibration: getCalibrationSnapshot(testObj),
       test: {
@@ -603,7 +608,7 @@
     var all = await window.SRM.storage.getAllTestRecords();
     var payload = {
       app: 'SRM Ergometer Lab PWA',
-      version: '9.24.0',
+      version: '9.26.1',
       exportedAt: new Date().toISOString(),
       settings: {
         baudRate: el('baudRate').value,

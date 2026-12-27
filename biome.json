@@ -3,14 +3,14 @@
   "organizeImports": {
     "enabled": true
   },
-  "linter": {
-    "enabled": true,
-    "rules": {
-      "recommended": true,
-      "suspicious": {
-        "noConsoleLog": "off"
-      }
-    }
+  "files": {
+    "ignore": [
+      "node_modules/**",
+      "dist/**",
+      "playwright-report/**",
+      "test-results/**",
+      "js/**"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -18,13 +18,24 @@
     "indentWidth": 2,
     "lineWidth": 100
   },
-  "files": {
-    "ignore": [
-      "node_modules",
-      "dist",
-      "build",
-      ".firebase",
-      "package-lock.json"
-    ]
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "es5"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true,
+      "correctness": {
+        "noUnusedVariables": "error",
+        "noUnusedImports": "error"
+      },
+      "suspicious": {
+        "noDoubleEquals": "error"
+      }
+    }
   }
 }

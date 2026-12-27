@@ -1,27 +1,34 @@
 {
   "compilerOptions": {
     "checkJs": true,
+    "allowJs": true,
     "noEmit": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "maxNodeModuleJsDepth": 0,
+    "types": [
+      "vite/client",
+      "node"
+    ],
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "allowJs": true,
-    "resolveJsonModule": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "skipLibCheck": true,
-    "strict": false,
-    "noImplicitAny": false
+    "baseUrl": "."
   },
   "include": [
     "src/**/*.js",
-    "*.js",
-    "js/**/*.js"
+    "tests/domain/**/*.js"
   ],
   "exclude": [
     "node_modules",
+    "**/node_modules/**",
     "dist",
-    "build",
-    ".firebase",
-    "sw.js",
-    "*.config.js"
+    "js/**"
   ]
 }

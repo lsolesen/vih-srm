@@ -284,6 +284,9 @@
   }
 
   function parseWorkoutAuto(content, filename, ftp) {
+    if (window.SRM && window.SRM.harness && window.SRM.harness.domain && window.SRM.harness.domain.parseWorkoutAuto) {
+      return window.SRM.harness.domain.parseWorkoutAuto(content, filename, ftp);
+    }
     var safeFtp = Math.max(80, Math.min(600, Number(ftp) || 250));
     var fname = String(filename || '').toLowerCase();
     var cleanName = String(filename || '').replace(/\.[^.]+$/, '') || 'Importeret træning';
