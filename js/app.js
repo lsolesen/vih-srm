@@ -3168,7 +3168,7 @@
   checkCrashDraft();
   if (window.SRM.pwa && window.SRM.pwa.initPWA) {
     window.SRM.pwa.initPWA({
-      appVersion: '9.26.1',
+      appVersion: '9.27.0',
       isRecording: function () { return state.recording; },
       stopAndSave: function () { return stopUserSessionAndSave(); }
     });

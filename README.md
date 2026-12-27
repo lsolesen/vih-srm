@@ -1,8 +1,8 @@
-# SRM Ergometer Lab PWA (v9.26.1 – AI & Test Harness Edition)
+# SRM Ergometer Lab PWA (v9.27.0 – AI & Test Harness Edition)
 
 Browserbaseret laboratorie-PWA (Vanilla JS + HTML + Firestore-ready) til styring, kalibreringstjek og højpræcisions-dataopsamling på **SRM High Performance Ergometer** via Web Serial (`COM3`, 19200 baud).
 
-## 5-Lags AI & Test Harness (v9.26.1)
+## 5-Lags AI & Test Harness (v9.27.0)
 - **Lag 1 – Vite & Samlet Kvalitetskommando (`package.json` + `vite.config.js`)**: `npm run verify` kører JSDoc/TypeScript-tjek, Biome lint, Fallow arkitektur-audit og Vitest unit-tests i ét hug. Eksisterende views i `js/` og `css/` kopieres intakt med over i `dist/` (Strangler Fig-migrering uden nedetid).
 - **Lag 2 – Usynlig Typesikkerhed (`jsconfig.json` + `src/types.js`)**: Ren Vanilla JS kontrolleret med `tsc --noEmit` (`checkJs: true`) og fulde JSDoc `@typedef`-kontrakter for både SRM-telemetri og Firestore-dokumenter.
 - **Lag 3 – Kodekvalitet & 3-Lags Grænser (`biome.json` + `.fallowrc.json`)**: Tydelig opdeling i `src/domain/` (ren fysik/fysiologi), `src/data/` (Firestore med `persistentLocalCache()` og filtrerede `getDocs`-queries) og `src/ui/` (DOM med CSS-tokens).

@@ -446,16 +446,14 @@
             var activeRatio = state.flyPerCadRatio || getGear12RefRatio();
             var effFly = state.raw13b > 1500 ? state.raw13b : (cad * activeRatio);
 
-            // Glat svinghjulet let ved jævnt tråd, men følg straks med ved kadenceskift
             if (!state.smoothFly || state.brakeIsIdle) {
               state.smoothFly = effFly;
             } else {
               var flyJumpRatio = Math.abs(effFly - state.smoothFly) / Math.max(2000, state.smoothFly);
-              var alphaFly = flyJumpRatio > 0.025 ? 0.80 : 0.35;
+              var alphaFly = flyJumpRatio > 0.02 ? 0.85 : 0.40;
               state.smoothFly = state.smoothFly * (1 - alphaFly) + effFly * alphaFly;
             }
 
-            // Under de første sekunders opstart (<68 RPM) bruges mindst 78 RPM * gear som gulv, så bremsen ikke klodser
             var isInitialSpinup = (state.ergSpinupTicks || 0) < 12;
             var gearFloorFly = Math.max(6600, 78 * activeRatio);
             var evalFly = (isInitialSpinup && cad < 68) ? Math.max(state.smoothFly, gearFloorFly) : state.smoothFly;
@@ -473,7 +471,7 @@
               state.lastErgCad = cad;
               state.lastErgUpdateMs = nowMs;
               var bStart = solveFeedforwardBrake(state.targetWatts, Math.max(7000, 86 * activeRatio));
-              state.brakeLevel = Math.round(Math.max(480, Math.min(4095, bStart * 0.90)));
+              state.brakeLevel = Math.round(Math.max(480, Math.min(4095, bStart * 0.92)));
               state._ergTargetBrake = state.brakeLevel;
               state.brakeIsIdle = false;
             }
@@ -484,7 +482,7 @@
               state._ergStepGraceTicks = 2;
               var immediateB = Math.max(480, Math.min(4095, Math.round(bFeedforward + (state.ergITrim || 0))));
               var stepJump = immediateB - state.brakeLevel;
-              state.brakeLevel = Math.round(state.brakeLevel + Math.max(-260, Math.min(260, stepJump * 0.78)));
+              state.brakeLevel = Math.round(state.brakeLevel + Math.max(-260, Math.min(260, stepJump * 0.80)));
               state._ergTargetBrake = immediateB;
             }
 
@@ -494,15 +492,19 @@
               var dFlyPerSec = (effFly - (state.lastErgFly || effFly)) / dtSec;
               var dCadPerSec = (cad - (state.lastErgCad || cad)) / dtSec;
 
-              // Inerti-kompensation så ren svinghjuls-acceleration ikke forveksles med bremsefejl
+              // Inerti-kompensation: kun ved tydelig acceleration/deceleration, og dæmpet ved faldende kadence (0.35),
+              // så langsomt faldende RPM ikke narrer regulatoren til at tro, at 150 W er 160 W
               var fNormInst = Math.max(0.50, Math.min(2.35, effFly / 8000));
-              var pAccelEst = Math.max(-150, Math.min(150, 46.0 * fNormInst * (dFlyPerSec / 100)));
-              var steadyEquivWatts = watts - 0.85 * pAccelEst;
+              var pAccelEst = Math.abs(dFlyPerSec) > 95
+                ? Math.max(-140, Math.min(140, 44.0 * fNormInst * (dFlyPerSec / 100)))
+                : 0;
+              var accelWeight = dFlyPerSec >= 0 ? 0.75 : 0.35;
+              var steadyEquivWatts = watts - accelWeight * pAccelEst;
 
-              // Kortvarig stående omjustering (> +28 W i maks 5 sek): pause I-opbygning uden at låse bremsen fast
+              // Kortvarig stående omjustering (> +30 W i maks 4 sek)
               var isStandingSurge = !isStepProtocol && ((state.ergSpinupTicks || 0) > 10) &&
-                (watts > state.targetWatts + 28) && (Math.abs(dCadPerSec) <= 3.5);
-              if (isStandingSurge && (state._ergStandTicks || 0) < 5) {
+                (watts > state.targetWatts + 30) && (Math.abs(dCadPerSec) <= 3.5);
+              if (isStandingSurge && (state._ergStandTicks || 0) < 4) {
                 state._ergStandTicks = (state._ergStandTicks || 0) + 1;
               } else {
                 state._ergStandTicks = 0;
@@ -511,7 +513,7 @@
               if (!state._ergCrankHist) state._ergCrankHist = [];
               if ((state._ergStandTicks || 0) === 0) {
                 state._ergCrankHist.push(steadyEquivWatts);
-                if (state._ergCrankHist.length > 4) state._ergCrankHist.shift();
+                if (state._ergCrankHist.length > 3) state._ergCrankHist.shift();
               }
 
               var hist = state._ergCrankHist;
@@ -528,15 +530,20 @@
                 var errAvg = state.targetWatts - avgW;
                 var errInst = state.targetWatts - steadyEquivWatts;
                 var ctrlErr = 0.65 * errAvg + 0.35 * errInst;
-                var fastAccel = Math.abs(dFlyPerSec) > 220 || Math.abs(dCadPerSec) > 2.2;
+                var fastAccel = Math.abs(dFlyPerSec) > 260 || Math.abs(dCadPerSec) > 2.6;
 
-                // Stram ±2.5 W støj-dødzone: aldrig fastfrosset i flere minutter, men rolig ved jævnt tråd
-                if (!fastAccel && Math.abs(errAvg) > 2.5) {
-                  var kiGain = isStepProtocol ? 0.28 : 0.22;
-                  var kiStep = Math.max(-45, Math.min(45, ctrlErr * dBdW * kiGain));
-                  // Undgå positiv I-windup hvis rå watt allerede er over målet
-                  if (!(kiStep > 0 && watts > state.targetWatts + 5)) {
-                    state.ergITrim = Math.max(-450, Math.min(450, Math.round((state.ergITrim || 0) + kiStep)));
+                // Skarp ±1.5 W dødzone for symmetrisk centrering præcis på mål-watt
+                if (Math.abs(errAvg) > 1.5) {
+                  if (!fastAccel) {
+                    var kiGain = isStepProtocol ? 0.30 : 0.25;
+                    var kiStep = Math.max(-45, Math.min(45, ctrlErr * dBdW * kiGain));
+                    if (!(kiStep > 0 && watts > state.targetWatts + 14)) {
+                      state.ergITrim = Math.max(-450, Math.min(450, Math.round((state.ergITrim || 0) + kiStep)));
+                    }
+                  } else if (dFlyPerSec > 120 && watts > state.targetWatts + 15) {
+                    // Ved hurtigt kadenceløft med tydeligt overshoot: tillad blid nedjustering straks
+                    var fastDropStep = Math.max(-28, Math.round((state.targetWatts - watts) * dBdW * 0.14));
+                    state.ergITrim = Math.max(-450, Math.min(450, Math.round((state.ergITrim || 0) + fastDropStep)));
                   }
                 }
               }
@@ -546,22 +553,21 @@
               state.lastErgUpdateMs = nowMs;
             }
 
-            // Kontinuerlig feedforward + PI-udførelse med ±6 stepmotor-hysterese (stille ved stabilt tråd)
+            // Symmetrisk feedforward + PI-udførelse med ±5 stepmotor-hysterese
             var desiredBrake = Math.max(480, Math.min(4095, Math.round(bFeedforward + (state.ergITrim || 0))));
             state._ergTargetBrake = desiredBrake;
             var deltaB = desiredBrake - state.brakeLevel;
-            var rapidDrop = (deltaB < -20) && (watts > state.targetWatts + 10);
+            var rapidDrop = (deltaB < -20) && (watts > state.targetWatts + 12);
 
             if (hasCrankPacket || rapidDrop || (state._ergStepGraceTicks || 0) > 0 || !state._lastSentBrakeLevel) {
-              // Kritisk sikkerhedsregel: Skru ALDRIG bremsen OP mens målt watt allerede er > +6 W over målet!
-              if (deltaB > 0 && watts > state.targetWatts + 6) {
+              if (deltaB > 0 && watts > state.targetWatts + 12) {
                 deltaB = 0;
               }
-              if (Math.abs(deltaB) >= 6) {
-                var maxUp = isStepProtocol ? 90 : 55;
+              if (Math.abs(deltaB) >= 5) {
+                var maxUp = isStepProtocol ? 95 : 75;
                 var maxDown = rapidDrop ? 220 : 140;
                 var maxSlew = deltaB < 0 ? maxDown : maxUp;
-                var frac = deltaB < -20 ? 0.80 : 0.60;
+                var frac = deltaB < -20 ? 0.78 : 0.65;
                 var step = Math.abs(deltaB) > maxSlew
                   ? (deltaB > 0 ? maxSlew : -maxSlew)
                   : Math.round(deltaB * frac);
