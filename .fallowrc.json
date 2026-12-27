@@ -1,0 +1,14 @@
+{
+  "ignorePatterns": [
+    "node_modules/**",
+    "dist/**",
+    "build/**",
+    "tests/**",
+    "setup-harness.mjs"
+  ],
+  "rules": {
+    "unusedExports": "warn",
+    "unusedFiles": "warn",
+    "circularDependencies": "error"
+  }
+}

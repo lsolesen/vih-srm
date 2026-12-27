@@ -9,7 +9,12 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "test": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs",
-    "tests": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs"
+    "tests": "node --test tests/physiology.test.mjs tests/storage-capacity.test.mjs tests/build-dist.test.mjs",
+    "typecheck": "tsc -p jsconfig.json --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "audit": "fallow audit",
+    "verify": "npm run typecheck && npm run lint && npm run audit && npm test"
   },
   "devDependencies": {
     "vite": "^5.4.11"
