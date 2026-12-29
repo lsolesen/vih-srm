@@ -4,6 +4,32 @@ Denne applikation er kritisk daglig infrastruktur for lærere og testledere. All
 
 ---
 
+## 0. Entry-Point- & Modul-kort (Slå direkte op her!)
+
+Læs kun de relevante moduler for din opgave – skan aldrig hele repoet eller `node_modules/` / `dist/`:
+
+- **`src/types.js`** – Centrale `@typedef`-kontrakter (`ErgometerSample`, `ProtocolSummary`, `LocalTestRecord`, `FirestoreTestDocument`).
+- **`src/domain/`** *(Ren logik, 0 DOM/Firebase)*:
+  - `ergPhysics.js` – 25-punkts SRM-bremsemodel, feedforward-inversion, Rohloff 14-gear, ERG ro-bånd.
+  - `physiologyMetrics.js` – Kuipers Wmax, Wingate Fatigue Index, trapez-energi, SRM binær frame/checksum.
+  - `workoutParser.js` – Parsere for Intervals.icu tekst, `.zwo`, `.erg`, `.mrc` og kalibrerings-presets.
+  - `fitEncoder.js` – Binær Garmin FIT CRC-16, lap-segmenter, CSV-serialisering.
+- **`src/data/`** *(Firebase Auth, Firestore & cache)*:
+  - `firebaseClient.js` – Initialisering af Firebase med offline-first `persistentLocalCache()`.
+  - `authService.js` – Lærer-login/logout og `subscribeTeacherAuth` (altid med `unsubscribe()`).
+  - `testRepository.js` – Filtrerede `getDocs`-opslag (`where` + `limit`) og chunked `sampleChunks`-gemning.
+- **`src/ui/`** *(DOM & Sky-UI med tokens.css)*:
+  - `cloudArchivePanel.js` – Sky-arkiv panel & lærerlogin under Tests-fanen.
+  - `cloudSyncBadge.js` – Synkroniseringsstatus-badge.
+- **`src/index.js`** – ES-modul indgangspunkt der eksponerer `window.SRM.harness` og booter Sky-UI.
+- **`src/styles/tokens.css`** – Single Source of Truth for farver, spacing, radius, skygger og typografi.
+- **`js/` (Legacy IIFE-moduler under udfasning til `src/`)**:
+  - `utils.js`, `audio.js`, `ble_hr.js`, `storage.js`, `metrics.js`, `workout.js`, `charts.js`, `export.js`, `protocol.js`, `pwa.js`, `app.js`.
+  - **VIGTIG ADVARSEL OM OVERGANGSFASEN:** Ved ændringer i forretningslogik (fysik, fysiologi, parser, eksport) må du **aldrig** kun rette i `src/domain/` uden at sikre, at `js/` faktisk kalder funktionen via `window.SRM.harness` (ingen ny duplikering).
+- **`scripts/check-invariants.mjs`** – Maskinelt tjek af DOM-ID'er mod `index.html`, Design Tokens, versionssync og 600-linjers grænsen.
+
+---
+
 ## 1. Streng 3-Lags Arkitektur (`src/domain` / `src/data` / `src/ui`)
 
 Al ny og refaktoreret kode placeres i ES-moduler under `src/` med skarp ansvarsfordeling (håndhævet af `.fallowrc.json` og code review):
@@ -22,7 +48,14 @@ Al ny og refaktoreret kode placeres i ES-moduler under `src/` med skarp ansvarsf
 
 ---
 
-## 2. Usynlig Typesikkerhed (Ren Vanilla JS + JSDoc + `tsc --noEmit`)
+## 2. Filstørrelse & Modularitet (600-linjers reglen)
+
+- **Maksimum 600 linjer pr. fil i `src/`** (håndhæves maskinelt af `npm run check:invariants`).
+- Lad aldrig nye eller refaktorerede moduler vokse over 600 linjer; udtræk et fokuseret under-modul med én klar opgave og tydelige JSDoc-typer.
+
+---
+
+## 3. Usynlig Typesikkerhed (Ren Vanilla JS + JSDoc + `tsc --noEmit`)
 
 - Vi skriver **ren Vanilla JavaScript (`.js`)** – opret **aldrig** `.ts`-filer.
 - Alle eksporterede funktioner i `src/` skal have komplette JSDoc-annotationer (`@param`, `@returns`).
@@ -31,14 +64,14 @@ Al ny og refaktoreret kode placeres i ES-moduler under `src/` med skarp ansvarsf
 
 ---
 
-## 3. Design Tokens (`src/styles/tokens.css`)
+## 4. Design Tokens (`src/styles/tokens.css`)
 
 - Brug **altid** CSS custom properties fra `src/styles/tokens.css` (`--color-*`, `--space-*`, `--radius-*`, `--text-*`, `--shadow-*`).
-- **FORBUDT:** Ingen rå hex-farvekoder (`#38bdf8`, `#1e293b` osv.) eller tilfældige "magic pixel numbers" i ny komponent-CSS eller inline styles. Dette sikrer, at både Dark/Light Mode og Lab/SRM-skins fungerer konsistent.
+- **FORBUDT:** Ingen rå hex-farvekoder (`#38bdf8`, `#1e293b` osv.) eller tilfældige "magic pixel numbers" i `src/ui/` eller ny komponent-CSS (håndhæves af `npm run check:invariants`). Dette sikrer, at både Dark/Light Mode og Lab/SRM-skins fungerer konsistent.
 
 ---
 
-## 4. Firestore-disciplin & Offline-robusthed
+## 5. Firestore-disciplin & Offline-robusthed
 
 - **Offline-first:** Firestore skal altid initialiseres via `src/data/firebaseClient.js` med `persistentLocalCache()`.
 - **Ingen ubegrænsede listeners:** Brug **aldrig** `onSnapshot` uden filtre på hele collections. Brug `getDocs` med eksplicitte `where(...)`-filtre og `limit(...)` som standard til lister og historik.
@@ -47,18 +80,19 @@ Al ny og refaktoreret kode placeres i ES-moduler under `src/` med skarp ansvarsf
 
 ---
 
-## 5. Obligatorisk Verifikation før Afslutning (`npm run verify`)
+## 6. Obligatorisk Verifikation før Afslutning (`npm run verify`)
 
 Før en opgave eller PR betragtes som færdig, **SKAL** følgende køres og bestå uden fejl:
 
 ```bash
-npm run verify
+npm run lint:fix && npm run verify
 ```
 
-Dette kører i rækkefølge:
+`npm run verify` kører i rækkefølge:
 1. `npm run typecheck` (TypeScript JSDoc-kontrol)
 2. `npm run lint` (Biome kodekvalitet & formatering)
 3. `npm run audit:arch` (Fallow tjek for cirkulære imports, duplikering & arkitekturgrænser)
-4. `npm run test` (Vitest unit-tests af `src/domain/`)
+4. `npm run check:invariants` (DOM-ID-kontrakt mod `index.html`, Design Tokens, versionssync & 600-linjers regel)
+5. `npm run test` (Vitest unit-tests af `src/domain/`)
 
 Ved ændringer i `firestore.rules` eller UI-flows køres desuden `npm run test:rules` og `npm run test:e2e`. Intet deployes til GitHub Pages, før `.github/workflows/deploy.yml` er grøn!

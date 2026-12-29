@@ -1,0 +1,18 @@
+# Cline Arbejdsgang & Token-økonomi (.clinerules)
+
+Læs entry-point-oversigten i `AGENTS.md` først, så du kan slå direkte op i det relevante lag (`src/domain/`, `src/data/` eller `src/ui/`) frem for at skanne hele repoet.
+
+## 1. Værktøjs- & Token-disciplin
+- **Søg før du læser:** Brug `search_files` med funktionsnavne, JSDoc-typer, DOM-ID'er eller CSS-variabler før du åbner hele filer.
+- **Rør aldrig genererede filer, cache og rå test-arkiver:** Læs eller søg ikke i `dist/`, `node_modules/`, `.fallow/`, `playwright-report/`, `test-results/`, `package-lock.json` eller rå data-/seed-mapper (fx `public/archive/`, `public/seeds/`), medmindre brugeren eksplicit beder om det.
+- **Kirurgiske rettelser:** Brug `replace_in_file` frem for `write_to_file` ved ændringer i eksisterende filer.
+- **Hold filstørrelsen nede:** Mindre UI-, tekst- og styling-rettelser løses i den eksisterende fil. Ved nye features eller større udvidelser følges 600-linjers reglen i `AGENTS.md` (udtræk et fokuseret under-modul frem for at lade eksisterende filer vokse yderligere).
+
+## 2. Kommandoer & Verificering
+- **Undervejs:** Kør kun den relevante Vitest-fil (eller `-t "<testnavn>"`) for det område, du arbejder i, fx:
+  - `npx vitest run tests/domain/`
+  - `npx vitest run tests/domain/ -t "<testnavn>"`
+- **Ved afslutning:** Kør `npm run lint:fix && npm run verify` én gang til sidst (verificerer JSDoc-typer, Biome, Fallow arkitektur-grænser, DOM/token/version-invarianter, unit-tests og 600-linjers reglen). Kør desuden `npm run build` ved ændringer i build/SW.
+
+## 3. Svarstil
+- Svar kort og præcist på dansk uden lange kodegennemgange af ting, brugeren selv kan se i diff'en.

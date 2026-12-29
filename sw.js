@@ -6,6 +6,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './src/styles/tokens.css',
   './css/styles.css',
+  /* __VITE_BUNDLE_ASSETS__ */
   './js/utils.js',
   './js/audio.js',
   './js/ble_hr.js',

@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run full static & unit harness (tsc + Biome + Fallow + Vitest)
+      - name: Run full static & unit harness (tsc + Biome + Fallow + Invariants + Vitest)
         run: npm run verify
 
       - name: Install Playwright Chromium

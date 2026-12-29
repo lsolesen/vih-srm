@@ -9,15 +9,17 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p jsconfig.json --noEmit",
-    "lint": "biome check src tests playwright.config.js vite.config.js",
-    "format": "biome format --write src tests playwright.config.js vite.config.js",
+    "lint": "biome check src tests scripts playwright.config.js vite.config.js",
+    "lint:fix": "biome check --write src tests scripts playwright.config.js vite.config.js",
+    "format": "biome format --write src tests scripts playwright.config.js vite.config.js",
     "audit:arch": "fallow",
+    "check:invariants": "node scripts/check-invariants.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rules": "firebase emulators:exec --only firestore,auth \"vitest run -c vitest.rules.config.js\"",
     "test:e2e": "playwright test",
     "clean": "find . \\( -path ./node_modules -o -path ./.git \\) -prune -o -type f -name '*Zone.Identifier' -exec rm -vf {} +",
-    "verify": "npm run typecheck && npm run lint && npm run audit:arch && npm run test"
+    "verify": "npm run typecheck && npm run lint && npm run audit:arch && npm run check:invariants && npm run test"
   },
   "dependencies": {
     "firebase": "^11.1.0"
