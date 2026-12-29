@@ -1,37 +1,6 @@
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { fitCrc16 } from '../../src/domain/fitEncoder.js';
-
-/**
- * Indlæser de nuværende IIFE-moduler (utils, metrics, export) i en isoleret sandbox,
- * så vi fastlåser deres eksakte produktionsadfærd før Fase 2-4 refaktorering.
- */
-function loadLegacyMetricsAndExport() {
-  const ctx = {
-    window: { SRM: {} },
-    document: { getElementById: () => null },
-    console,
-    Math,
-    Date,
-    Array,
-    Object,
-    Number,
-    String,
-    Boolean,
-    Uint8Array,
-    DataView,
-    ArrayBuffer,
-    TextEncoder,
-    isFinite: Number.isFinite,
-    isNaN: Number.isNaN,
-  };
-  vm.createContext(ctx);
-  for (const file of ['js/utils.js', 'js/metrics.js', 'js/export.js']) {
-    vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
-  }
-  return /** @type {any} */ (ctx.window.SRM);
-}
+import { encodeFITBytes, fitCrc16 } from '../../src/domain/fitEncoder.js';
+import { computeProtocolSummary } from '../../src/domain/protocolSummary.js';
 
 /**
  * Genererer en deterministisk sample-serie.
@@ -65,9 +34,7 @@ function makeSamples(count, builder) {
   }));
 }
 
-describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () => {
-  const srm = loadLegacyMetricsAndExport();
-
+describe('Golden-Master – Protokolberegninger & binær FIT-eksport (src/domain)', () => {
   it('låser Max-trappetest (Kuipers Wmax + 3 trin)', () => {
     const samples = makeSamples(300, (i) => {
       const stage = i < 120 ? 1 : i < 240 ? 2 : 3;
@@ -81,7 +48,7 @@ describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () 
       };
     });
 
-    const summary = srm.metrics.computeProtocolSummary(samples, {
+    const summary = computeProtocolSummary(samples, {
       testType: 'STEP_MAX',
       athleteWeight: 80,
       stepConfig: { startW: 100, incW: 30, durS: 120 },
@@ -109,7 +76,7 @@ describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () 
       };
     });
 
-    const summary = srm.metrics.computeProtocolSummary(samples, {
+    const summary = computeProtocolSummary(samples, {
       testType: 'WINGATE_30',
       athleteWeight: 75,
     });
@@ -129,7 +96,7 @@ describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () 
       watts: i < 6 ? 950 : 1020,
       cadence_est: 120,
     }));
-    const sum6 = srm.metrics.computeProtocolSummary(s6, { testType: 'PEAK_6S', athleteWeight: 80 });
+    const sum6 = computeProtocolSummary(s6, { testType: 'PEAK_6S', athleteWeight: 80 });
     expect(sum6.stages.length).toBe(2);
     expect(sum6.peakWatts).toBe(1020);
 
@@ -139,10 +106,7 @@ describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () 
       watts: i < 30 ? 320 : 280,
       cadence_est: 92,
     }));
-    const sum5m = srm.metrics.computeProtocolSummary(s5m, {
-      testType: 'ALLOUT_5M',
-      athleteWeight: 75,
-    });
+    const sum5m = computeProtocolSummary(s5m, { testType: 'ALLOUT_5M', athleteWeight: 75 });
     expect(sum5m.firstHalfW).toBe(319);
     expect(sum5m.secondHalfW).toBeCloseTo(280, 0);
   });
@@ -153,7 +117,7 @@ describe('Golden-Master – Eksisterende protokolberegninger & FIT-eksport', () 
       target_watts: i < 5 ? 150 : 180,
       watts: i < 5 ? 150 : 180,
     }));
-    const bytes = srm.exporter.encodeFITBytes({
+    const bytes = encodeFITBytes({
       name: 'Golden FIT',
       testType: 'STEP_SUBMAX',
       createdAt: samples[0].timestamp_ms,

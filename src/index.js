@@ -1,9 +1,22 @@
+import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
+import { startSrmSimulator } from './hardware/srmSimulator.js';
 /**
  * @file ES-modul indgangspunkt for 3-lags arkitekturen (`domain` -> `data` -> `ui`).
  * Kobler verificerede domænemoduler og Sky-arkiv på `window.SRM.harness` uden at bryde eksisterende views.
  */
 
 import { signInTeacher, signOutTeacher, subscribeTeacherAuth } from './data/authService.js';
+import {
+  appendDraftChunk,
+  assembleRecoveredDraft,
+  clearActiveDraft,
+  deleteTestRecord,
+  getActiveDraft,
+  getAllTestRecords,
+  saveActiveDraft,
+  saveTestRecord,
+} from './data/localTestDb.js';
+import { readLabSettings, writeLabSettings } from './data/settingsStore.js';
 import {
   fetchSchoolTestsFiltered,
   mapLocalRecordToFirestoreDoc,
@@ -20,17 +33,31 @@ import {
 } from './domain/ergPhysics.js';
 import {
   buildLapSegments,
+  encodeFITBytes,
   fitCrc16,
   serializeSamplesToCSV,
   toFitTimestamp,
 } from './domain/fitEncoder.js';
 import {
-  buildSrmCommandFrame,
   computeKuipersWmax,
   computeTimeWeightedPower,
   computeWingateFatigue,
-  isValidSrmReplyPacket,
 } from './domain/physiologyMetrics.js';
+import { computeProtocolSummary } from './domain/protocolSummary.js';
+import {
+  computeRollingBest,
+  computeSingleSprintProfile,
+  computeTimeWeightedMeanRange,
+  computeTotalKj,
+  filterSprintActiveWindow,
+} from './domain/sprintProfile.js';
+import {
+  buildSrmCommandFrame,
+  evaluateSampleQC,
+  isValidSrmReplyPacket,
+  u16LE,
+  validReplyChecksum,
+} from './domain/srmPacketProtocol.js';
 import {
   WORKOUT_PRESETS,
   parseDurationSec,
@@ -40,6 +67,10 @@ import {
   parseZWO,
   totalDurationSec,
 } from './domain/workoutParser.js';
+import {
+  createBleHeartRateController,
+  parseHeartRateMeasurement,
+} from './hardware/bleHeartRate.js';
 import { initTeacherCloudUI, syncRecordIfTeacherSignedIn } from './ui/cloudArchivePanel.js';
 import { mountCloudSyncBadge } from './ui/cloudSyncBadge.js';
 
@@ -56,6 +87,9 @@ export const SRMHarness = {
     computeTimeWeightedPower,
     buildSrmCommandFrame,
     isValidSrmReplyPacket,
+    u16LE,
+    validReplyChecksum,
+    evaluateSampleQC,
     WORKOUT_PRESETS,
     parseDurationSec,
     parseIntervalsText,
@@ -67,6 +101,13 @@ export const SRMHarness = {
     toFitTimestamp,
     buildLapSegments,
     serializeSamplesToCSV,
+    encodeFITBytes,
+    filterSprintActiveWindow,
+    computeSingleSprintProfile,
+    computeTimeWeightedMeanRange,
+    computeRollingBest,
+    computeTotalKj,
+    computeProtocolSummary,
   },
   data: {
     mapLocalRecordToFirestoreDoc,
@@ -76,6 +117,22 @@ export const SRMHarness = {
     signInTeacher,
     signOutTeacher,
     subscribeTeacherAuth,
+    readLabSettings,
+    writeLabSettings,
+    saveTestRecord,
+    getAllTestRecords,
+    deleteTestRecord,
+    appendDraftChunk,
+    assembleRecoveredDraft,
+    saveActiveDraft,
+    getActiveDraft,
+    clearActiveDraft,
+  },
+  hardware: {
+    createBleHeartRateController,
+    parseHeartRateMeasurement,
+    createSrmSerialTransport,
+    startSrmSimulator,
   },
   ui: {
     mountCloudSyncBadge,

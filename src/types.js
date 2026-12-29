@@ -198,4 +198,9 @@
  * @property {number} durS - Varighed pr. trin i sekunder (f.eks. 180).
  */
 
+/**
+ * Gemte laboratorie-indstillinger i localStorage (srm_settings_v8).
+ * @typedef {Record<string, string | number | boolean>} LabSettings
+ */
+
 export {};

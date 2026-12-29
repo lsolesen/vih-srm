@@ -45,6 +45,12 @@
         ]
       },
       {
+        "name": "hardware",
+        "patterns": [
+          "src/hardware/**"
+        ]
+      },
+      {
         "name": "domain",
         "patterns": [
           "src/domain/**"
@@ -63,6 +69,7 @@
         "allow": [
           "ui",
           "data",
+          "hardware",
           "domain",
           "types"
         ]
@@ -71,6 +78,14 @@
         "from": "ui",
         "allow": [
           "data",
+          "hardware",
+          "domain",
+          "types"
+        ]
+      },
+      {
+        "from": "hardware",
+        "allow": [
           "domain",
           "types"
         ]

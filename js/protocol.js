@@ -4,7 +4,9 @@
   var sleep = window.SRM.utils.sleep;
   var showError = window.SRM.utils.showError;
 
-  var ROHLOFF_STEP = 1.136;
+  function getDomain() {
+    return window.SRM.harness.domain;
+  }
 
   function getGear12RefRatio() {
     var v = el('gear12Ratio') ? Number(el('gear12Ratio').value) : 132.25;
@@ -12,203 +14,59 @@
   }
 
   function ratioForRohloffGear(gearNum) {
-    var g = Math.max(1, Math.min(14, Number(gearNum) || 12));
-    return getGear12RefRatio() * Math.pow(ROHLOFF_STEP, g - 12);
+    return getDomain().ratioForRohloffGear(gearNum, getGear12RefRatio());
   }
 
   function estimateRohloffGearFromRatio(ratio) {
-    if (!ratio || ratio < 40) return null;
-    var g12 = getGear12RefRatio();
-    var g = 12 + Math.log(ratio / g12) / Math.log(ROHLOFF_STEP);
-    return Math.max(1, Math.min(14, Math.round(g)));
+    return getDomain().estimateRohloffGearFromRatio(ratio, getGear12RefRatio());
   }
 
-  // 25-punkts tvær-gears fysisk bremsemodel (Gear 9..14, F = 6.789..14.168, 72..350 W, RMSE = 4.4 W):
-  // W(B, F) = 55.079 * (F / 8000)^1.039 + 99.569 * (max(0, B - 423.4) / 1750)^1.624 * (F / 8000)^1.223
   function predictWattsAtBrakeAndFly(brakeVal, flyVal) {
-    var b = Math.max(0, Number(brakeVal) || 0);
-    var fNorm = Math.max(0.35, Math.min(2.45, (Number(flyVal) || 9600) / 8000));
-    var wMech = 55.079 * Math.pow(fNorm, 1.039);
-    if (b <= 423.4) return wMech;
-    var wMag = 99.569 * Math.pow((b - 423.4) / 1750, 1.624) * Math.pow(fNorm, 1.223);
-    return wMech + wMag;
+    return getDomain().predictWattsAtBrakeAndFly(brakeVal, flyVal);
   }
 
   function solveFeedforwardBrake(targetW, flyVal) {
-    var fNorm = Math.max(0.50, Math.min(2.35, (Number(flyVal) || 9600) / 8000));
-    var wMech = 55.079 * Math.pow(fNorm, 1.039);
-    var netMagW = Number(targetW) - wMech;
-    if (netMagW <= 1.2) return 480;
-    var rawB = 423.4 + 1750 * Math.pow(netMagW / (99.569 * Math.pow(fNorm, 1.223)), 1 / 1.624);
-    return Math.max(480, Math.min(4095, rawB));
+    return getDomain().solveFeedforwardBrake(targetW, flyVal);
   }
 
   function computeLocalBrakeSensitivity(targetW, flyVal, bFeedforward) {
-    var fNorm = Math.max(0.50, Math.min(2.35, (Number(flyVal) || 9600) / 8000));
-    var wMech = 55.079 * Math.pow(fNorm, 1.039);
-    var netMagW = Math.max(18, Number(targetW) - wMech);
-    var bEff = Math.max(140, (Number(bFeedforward) || 1200) - 423.4);
-    return Math.max(4.5, Math.min(16.0, bEff / (1.624 * netMagW)));
+    return getDomain().computeLocalBrakeSensitivity(targetW, flyVal, bFeedforward);
   }
 
-  var port = null, reader = null, writer = null, keepReading = false;
-  var rxBuffer = [];
-
   function buildFrame(cmd, d0, d1, d2, d3) {
-    var b0 = d0 || 0, b1 = d1 || 0, b2 = d2 || 0, b3 = d3 || 0;
-    var sum = (0x20 + cmd + b0 + b1 + b2 + b3) & 0xFF;
-    var cs = (256 - sum) & 0xFF;
-    return new Uint8Array([0x04, 0x30, 0x20, cmd, b0, b1, b2, b3, cs]);
+    return getDomain().buildSrmCommandFrame(cmd, d0, d1, d2, d3);
   }
 
   function u16LE(lo, hi) {
-    return (lo & 0xFF) | ((hi & 0xFF) << 8);
+    return getDomain().u16LE(lo, hi);
   }
 
   function validReplyChecksum(pkt) {
-    var sum = (pkt[3] + pkt[4] + pkt[5] + pkt[6] + pkt[7] + pkt[8]) & 0xFF;
-    return ((256 - sum) & 0xFF) === pkt[9];
+    return getDomain().validReplyChecksum(pkt);
   }
 
   function evaluateQC(sample, stats) {
-    var flags = [];
-    var severity = 'ok';
-    var isIdle = sample.cadence_est < 1 && sample.raw_0x13_b_flywheel === 0;
-    if (isIdle && sample.raw_0x13_a > 5) {
-      flags.push('IDLE_NONZERO');
-      severity = 'warn';
-    }
-    if (stats.storedZo > 0 && stats.liveZo > 0 && Math.abs(stats.liveZo - stats.storedZo) >= 12) {
-      flags.push('ZERO_OFFSET_DRIFT(' + (stats.liveZo - stats.storedZo) + 'Hz)');
-      if (severity === 'ok') severity = 'warn';
-    }
-    var totalPolls = stats.pollOk + stats.pollFail;
-    var okRatio = totalPolls > 0 ? stats.pollOk / totalPolls : 1;
-    if (sample.comms_ok === false) {
-      flags.push('PACKET_MISS');
-      if (severity === 'ok') severity = 'warn';
-    }
-    if (totalPolls >= 10 && okRatio < 0.75) {
-      flags.push('LOW_LINK_QUALITY');
-      severity = 'bad';
-    }
-    var recElapsedS = Number(sample.elapsed_s) || 0;
-    var stepElapsedNum = (sample.step_elapsed_s !== '' && sample.step_elapsed_s !== undefined && sample.step_elapsed_s !== null)
-      ? Number(sample.step_elapsed_s)
-      : 999;
-    var inStartupOrStepGrace = (recElapsedS >= 0 && recElapsedS < 20) || (stepElapsedNum >= 0 && stepElapsedNum < 12);
-    if (sample.mode === 'ERG' && !inStartupOrStepGrace && sample.cadence_est >= 58 && sample.target_watts > 0) {
-      var diff = Math.abs(sample.watts - sample.target_watts);
-      if (diff > Math.max(35, sample.target_watts * 0.25)) {
-        flags.push('ERG_DEVIATION');
-        if (severity === 'ok') severity = 'warn';
-      }
-    }
-    return { severity: severity, flags: flags, okRatio: okRatio };
+    return getDomain().evaluateSampleQC(sample, stats);
   }
 
   function isTurboPollingMode(state) {
     return state.mode === 'FREE' || state.mode === 'PERF';
   }
 
-  var rxWaitResolver = null;
-  var rxWaitTimer = null;
-
-  function notifyRxData() {
-    if (rxWaitTimer) {
-      clearTimeout(rxWaitTimer);
-      rxWaitTimer = null;
+  var transport = null;
+  function getTransport() {
+    if (!transport) {
+      transport = window.SRM.harness.hardware.createSrmSerialTransport({ onError: showError });
     }
-    if (rxWaitResolver) {
-      var fn = rxWaitResolver;
-      rxWaitResolver = null;
-      fn();
-    }
+    return transport;
   }
 
-  function waitForRxOrTimeout(ms) {
-    return new Promise(function (resolve) {
-      if (ms <= 0) { resolve(); return; }
-      rxWaitResolver = function () { resolve(); };
-      rxWaitTimer = setTimeout(function () {
-        rxWaitResolver = null;
-        rxWaitTimer = null;
-        resolve();
-      }, ms);
-    });
+  function sendCommand(state, frame, timeoutMs, fastMode) {
+    return getTransport().sendCommand(state, frame, timeoutMs, fastMode);
   }
 
-  async function readLoop() {
-    try {
-      while (keepReading && reader) {
-        var res = await reader.read();
-        if (res.done) break;
-        if (res.value && res.value.length > 0) {
-          for (var i = 0; i < res.value.length; i++) rxBuffer.push(res.value[i]);
-          if (rxBuffer.length > 256) rxBuffer = rxBuffer.slice(-128);
-          notifyRxData();
-        }
-      }
-    } catch (err) {
-      if (keepReading) showError(err.message);
-    } finally {
-      notifyRxData();
-    }
-  }
-
-  async function sendCommandOnce(frame, timeoutMs) {
-    if (!writer) return { status: 'no_writer', pkt: null };
-    rxBuffer = [];
-    await writer.write(frame);
-    var deadline = Date.now() + (timeoutMs || 220);
-    while (keepReading && Date.now() < deadline) {
-      if (rxBuffer.length >= 1 && rxBuffer[0] === 0x15) return { status: 'nak', pkt: null };
-      for (var i = 0; i <= rxBuffer.length - 10; i++) {
-        if (rxBuffer[i] === 0x06 && rxBuffer[i + 1] === 0x04 && rxBuffer[i + 2] === 0x20 && rxBuffer[i + 3] === 0x20) {
-          var pkt = rxBuffer.slice(i, i + 10);
-          if (validReplyChecksum(pkt)) return { status: 'ok', pkt: pkt };
-        }
-      }
-      var rem = deadline - Date.now();
-      if (rem <= 0) break;
-      await waitForRxOrTimeout(Math.min(22, rem));
-    }
-    return { status: 'timeout', pkt: null };
-  }
-
-  async function sendCommand(state, frame, timeoutMs, fastMode) {
-    var res = await sendCommandOnce(frame, timeoutMs);
-    if (res.status === 'nak') {
-      await sleep(fastMode ? 5 : 12);
-      res = await sendCommandOnce(frame, timeoutMs);
-    }
-    if (res.pkt) state.qc.pollOk++;
-    else state.qc.pollFail++;
-    return res.pkt;
-  }
-
-  async function sendBrake(state, level, active) {
-    var clamped = Math.max(0, Math.min(4095, Math.round(level)));
-    var val = 0x8000 | clamped;
-    await sendCommand(state, buildFrame(0x23, val & 0xFF, (val >> 8) & 0xFF, active ? 0x26 : 0x00, active ? 0x00 : 0x01), 190, false);
-    await sendCommand(state, buildFrame(0x24, 0x00, 0x00, 0x00, 0x00), 190, false);
-    await sendCommand(state, buildFrame(0x25, 0x00, 0x00, active ? 0xf0 : 0x00, 0x01), 190, false);
-  }
-
-  async function sendBrakeSmart(state, level, active, force) {
-    var clamped = Math.max(0, Math.min(4095, Math.round(level)));
-    var actBool = Boolean(active);
-    var nowMs = Date.now();
-    var changed = (clamped !== state._lastSentBrakeLevel) || (actBool !== state._lastSentBrakeActive);
-    var heartbeatDue = (nowMs - (state._lastSentBrakeMs || 0)) >= 900;
-    if (!force && !changed && !heartbeatDue) {
-      return false;
-    }
-    await sendBrake(state, clamped, actBool);
-    state._lastSentBrakeLevel = clamped;
-    state._lastSentBrakeActive = actBool;
-    state._lastSentBrakeMs = Date.now();
-    return true;
+  function sendBrakeSmart(state, level, active, force) {
+    return getTransport().sendBrakeSmart(state, level, active, force);
   }
 
   function getLabelSlope() {
@@ -608,130 +466,35 @@
 
   async function connectSerial(state, setStatusFn, onMetricCallback) {
     showError('');
-    if (!('serial' in navigator)) {
-      showError('Web Serial API kræver Chrome eller Edge over HTTPS (f.eks. GitHub Pages) eller localhost.');
-      return;
-    }
     try {
-      port = await navigator.serial.requestPort();
-      var baudRate = Number(el('baudRate').value) || 19200;
-      await port.open({ baudRate: baudRate });
-      try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
-
-      writer = port.writable.getWriter();
-      reader = port.readable.getReader();
-      keepReading = true;
-      state.qc.pollOk = 0;
-      state.qc.pollFail = 0;
-      state.brakeIsIdle = true;
-      setStatusFn(true, 'COM3 • ' + baudRate);
-      readLoop();
+      await getTransport().connect(Number(el('baudRate').value) || 19200);
+      setStatusFn(true, 'Forbundet (SRM)');
+      await initErgometer(state);
       pollErgometerLoop(state, onMetricCallback);
     } catch (err) {
-      setStatusFn(false, 'Ikke forbundet');
-      showError(err.message);
+      if (err && err.name !== 'NotFoundError') showError(err.message);
+      await disconnectSerial(state, setStatusFn);
     }
   }
 
   async function disconnectSerial(state, setStatusFn) {
-    keepReading = false;
-    notifyRxData();
-    if (state.simulating) {
+    state.simulating = false;
+    if (state.simTimer) {
       clearTimeout(state.simTimer);
-      state.simulating = false;
-    } else {
-      try {
-        if (reader) { await reader.cancel(); reader.releaseLock(); reader = null; }
-        if (writer) { writer.releaseLock(); writer = null; }
-        if (port) { await port.close(); port = null; }
-      } catch (err) {
-        showError(err.message);
-      }
+      state.simTimer = null;
     }
+    await getTransport().disconnect();
     setStatusFn(false, 'Afbrudt');
   }
 
   function startSimulator(state, setStatusFn, onMetricCallback) {
     showError('');
-    state.simulating = true;
-    state.storedZo = 455;
-    state.liveZo = 474;
-    state.reg2f = 20532;
-    state.reg31 = 2109;
-    state.qc.storedZo = 455;
-    state.qc.liveZo = 474;
-    updateCalibrationUI(state);
-    setStatusFn(true, 'Simulator');
-    var t = 0;
-
-    function runSimStep() {
-      if (!state.simulating) return;
-      var turbo = isTurboPollingMode(state);
-      var dt = turbo ? 0.08 : 0.25;
-      t += dt;
-
-      var cad = 90 + Math.sin(t * 0.9) * 4;
-      var w = 0;
-      var simRatio = getGear12RefRatio();
-      if (state.mode === 'ERG') {
-        w = state.targetWatts + Math.sin(t * 1.4) * 4 + (Math.random() - 0.5) * 3;
-        state.brakeLevel = Math.round(solveFeedforwardBrake(state.targetWatts, cad * simRatio));
-      } else if (state.mode === 'MANUAL') {
-        w = Math.max(0, predictWattsAtBrakeAndFly(state.manualBrake, cad * simRatio) + Math.sin(t) * 4);
-        state.brakeLevel = state.manualBrake;
-      } else if (state.mode === 'PERF') {
-        var fullSimB = Math.max(0, Number(state.perfActiveBrake) || 2500);
-        var simB = fullSimB;
-        if (!state.perfActive || state.perfPhase === 'POST_TAIL' || state.perfPhase === 'REST_COOLDOWN' || (state.perfPhase === 'ARMED' && state.perfEasyRollIn)) {
-          simB = fullSimB > 0 ? Math.min(fullSimB, 1150) : 0;
-        }
-        state.brakeLevel = simB;
-        if (state.perfActive && state.perfPhase === 'SPRINTING') {
-          var sec = state.perfElapsedMs / 1000;
-          if (state.currentTestType === 'WINGATE_30') {
-            cad = Math.round(132 - sec * 1.35);
-            var peakSim = 1020;
-            w = sec < 2.1 ? (390 + (sec / 2.1) * (peakSim - 390)) : (peakSim * Math.exp(-0.0175 * (sec - 2.1))) + (Math.random() - 0.5) * 16;
-          } else if (state.currentTestType === 'PEAK_6S') {
-            cad = Math.round(126 + Math.sin(sec * 0.8) * 7);
-            w = sec < 1.6 ? (480 + (sec / 1.6) * 670) : (1150 - (sec - 1.6) * 28) + (Math.random() - 0.5) * 18;
-          } else {
-            cad = 94 + Math.sin(sec * 0.3) * 3;
-            w = predictWattsAtBrakeAndFly(simB, cad * simRatio) + Math.sin(sec * 0.5) * 8;
-          }
-        } else if (state.perfActive && state.perfPhase === 'ARMED') {
-          var waitS = (Date.now() - (state.perfArmedSinceMs || Date.now())) / 1000;
-          if (waitS < 2.4) {
-            cad = 75;
-            w = 88 + Math.random() * 12;
-          } else {
-            cad = 110;
-            w = 480 + Math.random() * 50;
-          }
-        } else {
-          cad = 75;
-          w = 85 + Math.random() * 12;
-        }
-      } else {
-        // FREE / OPEN mode simulator (Gear 12 ~ F/Cad = 116)
-        cad = 88 + Math.sin(t * 0.6) * 6;
-        var freeB = Math.max(0, Number(state.freeBrake) || 0);
-        state.brakeLevel = freeB;
-        w = freeB > 0 ? (predictWattsAtBrakeAndFly(freeB, cad * simRatio) + (Math.random() - 0.5) * 6) : (32 + Math.random() * 8);
-      }
-
-      if (!state._simHr) state._simHr = 112;
-      var targetHr = Math.min(192, 82 + Math.max(0, w) * 0.36);
-      state._simHr = state._simHr + (targetHr - state._simHr) * (dt * 0.08);
-      state.raw13a = Math.max(0, Math.round(w));
-      state.raw13b = Math.round(cad * simRatio); state.flyPerCadRatio = simRatio;
-      state.raw14a = Math.round(cad * 32);
-      state.raw14b = Math.round(state._simHr);
-      state.raw14bWord = state.raw14b * 32;
-      onMetricCallback(Math.max(0, w), cad, state.raw14b, true);
-      state.simTimer = setTimeout(runSimStep, turbo ? 75 : 250);
-    }
-    runSimStep();
+    window.SRM.harness.hardware.startSrmSimulator(state, {
+      getGear12RefRatio: getGear12RefRatio,
+      setStatus: setStatusFn,
+      updateCalibrationUI: updateCalibrationUI,
+      onMetric: onMetricCallback
+    });
   }
 
   window.SRM.protocol = {

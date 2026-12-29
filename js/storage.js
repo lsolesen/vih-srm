@@ -14,9 +14,8 @@
 
   function loadSettings() {
     try {
-      var raw = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem('srm_settings_v7');
-      if (!raw) return;
-      var saved = JSON.parse(raw);
+      var saved = window.SRM.harness.data.readLabSettings();
+      if (!saved) return;
       if (saved.baudRate && el('baudRate')) el('baudRate').value = saved.baudRate;
       if (saved.labelSlope && el('labelSlope')) el('labelSlope').value = saved.labelSlope;
       if (saved.wattScale && el('wattScale')) el('wattScale').value = saved.wattScale;
@@ -62,7 +61,7 @@
 
   function saveSettings() {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      window.SRM.harness.data.writeLabSettings({
         baudRate: el('baudRate').value,
         labelSlope: el('labelSlope') ? el('labelSlope').value : '20.82',
         wattScale: el('wattScale').value,
@@ -96,241 +95,23 @@
         manualRefGear: el('manualRefGear') ? el('manualRefGear').value : 'AUTO',
         cockpitSide: document.body.getAttribute('data-cockpit-side') || 'right',
         soundEnabled: window.SRM.audio.isEnabled()
-      }));
-    } catch (e) {}
-  }
-
-  function openDB() {
-    return new Promise(function (resolve, reject) {
-      if (!window.indexedDB) {
-        reject(new Error('IndexedDB ikke tilgængelig'));
-        return;
-      }
-      try {
-        var req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = function (e) {
-          var db = e.target.result;
-          if (!db.objectStoreNames.contains(STORE_TESTS)) {
-            var store = db.createObjectStore(STORE_TESTS, { keyPath: 'id', autoIncrement: true });
-            store.createIndex('createdAt', 'createdAt', { unique: false });
-          }
-          if (!db.objectStoreNames.contains(STORE_DRAFTS)) {
-            db.createObjectStore(STORE_DRAFTS, { keyPath: 'draftKey' });
-          }
-        };
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error || new Error('Kunne ikke åbne IndexedDB')); };
-      } catch (err) {
-        reject(err);
-      }
-    });
-  }
-
-  async function saveTestRecord(record) {
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve, reject) {
-        var tx = db.transaction(STORE_TESTS, 'readwrite');
-        var copy = Object.assign({}, record);
-        delete copy.id;
-        var req = tx.objectStore(STORE_TESTS).add(copy);
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error); };
-      });
-    } catch (e) {
-      record.id = Date.now() + Math.floor(Math.random() * 1000);
-      memoryFallbackTests.unshift(record);
-      return record.id;
-    }
-  }
-
-  async function getAllTestRecords() {
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve, reject) {
-        var tx = db.transaction(STORE_TESTS, 'readonly');
-        var req = tx.objectStore(STORE_TESTS).getAll();
-        req.onsuccess = function () {
-          var list = req.result || [];
-          list.sort(function (a, b) { return b.createdAt - a.createdAt; });
-          resolve(list);
-        };
-        req.onerror = function () { reject(req.error); };
-      });
-    } catch (e) {
-      return memoryFallbackTests.slice();
-    }
-  }
-
-  async function deleteTestRecord(id) {
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve, reject) {
-        var tx = db.transaction(STORE_TESTS, 'readwrite');
-        var req = tx.objectStore(STORE_TESTS).delete(id);
-        req.onsuccess = function () { resolve(); };
-        req.onerror = function () { reject(req.error); };
-      });
-    } catch (e) {
-      memoryFallbackTests = memoryFallbackTests.filter(function (t) { return t.id !== id; });
-    }
-  }
-
-  function padSeq(num) {
-    var s = String(num);
-    while (s.length < 6) s = '0' + s;
-    return s;
-  }
-
-  async function appendDraftChunk(metaObj, newSamples, chunkSeq) {
-    var metaCopy = Object.assign({}, metaObj, { draftKey: 'meta', isChunked: true, updatedAt: Date.now() });
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve) {
-        var tx = db.transaction(STORE_DRAFTS, 'readwrite');
-        var store = tx.objectStore(STORE_DRAFTS);
-        store.put(metaCopy);
-        if (newSamples && newSamples.length > 0) {
-          store.put({
-            draftKey: 'chunk_' + padSeq(chunkSeq),
-            seq: chunkSeq,
-            samples: newSamples
-          });
-        }
-        tx.oncomplete = function () { resolve(); };
-        tx.onerror = function () { resolve(); };
-      });
-    } catch (e) {
-      memoryDraftMeta = metaCopy;
-      if (newSamples && newSamples.length > 0) {
-        for (var i = 0; i < newSamples.length; i++) memoryDraftSamples.push(newSamples[i]);
-      }
-      if (memoryDraftSamples.length <= 3500) {
-        try {
-          localStorage.setItem(DRAFT_FALLBACK_KEY, JSON.stringify(Object.assign({}, metaCopy, { samples: memoryDraftSamples })));
-        } catch (e2) {}
-      }
-    }
-  }
-
-  async function saveActiveDraft(draftObj) {
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve) {
-        var tx = db.transaction(STORE_DRAFTS, 'readwrite');
-        draftObj.draftKey = 'active';
-        tx.objectStore(STORE_DRAFTS).put(draftObj);
-        tx.oncomplete = function () { resolve(); };
-        tx.onerror = function () { resolve(); };
-      });
-    } catch (e) {
-      try { localStorage.setItem(DRAFT_FALLBACK_KEY, JSON.stringify(draftObj)); } catch (e2) {}
-    }
-  }
-
-  function assembleRecoveredDraft(meta, samples) {
-    if (!meta || !samples || samples.length === 0) return null;
-    var summary = window.SRM.metrics && window.SRM.metrics.computeProtocolSummary
-      ? window.SRM.metrics.computeProtocolSummary(samples, {
-          testType: meta.testType,
-          athleteWeight: meta.athleteWeight || 75,
-          stepConfig: meta.stepConfig,
-          finalStage: meta.finalStage,
-          finalSecInStage: meta.finalSecInStage
-        })
-      : null;
-    var durationS = Number(((samples[samples.length - 1].timestamp_ms - (meta.createdAt || samples[0].timestamp_ms)) / 1000).toFixed(1));
-    var warnCnt = Number(meta.qcWarnings) || 0;
-    return {
-      name: meta.name || 'Gendannet test',
-      testType: meta.testType || 'GENERAL',
-      athleteWeight: meta.athleteWeight || 75,
-      createdAt: meta.createdAt || samples[0].timestamp_ms,
-      durationS: Math.max(0, durationS),
-      avgWatts: summary ? Math.round(summary.meanWatts) : 0,
-      peakWatts: summary ? summary.peakWatts : 0,
-      sampleCount: samples.length,
-      markers: meta.markers || [],
-      qcStatus: warnCnt === 0 ? 'OK' : (warnCnt > 15 ? 'FEJL' : 'ADVARSEL'),
-      qcWarnings: warnCnt,
-      qcFlags: meta.qcFlags || [],
-      summary: summary,
-      samples: samples
-    };
-  }
-
-  async function getActiveDraft() {
-    try {
-      var db = await openDB();
-      var rows = await new Promise(function (resolve) {
-        var tx = db.transaction(STORE_DRAFTS, 'readonly');
-        var req = tx.objectStore(STORE_DRAFTS).getAll();
-        req.onsuccess = function () { resolve(req.result || []); };
-        req.onerror = function () { resolve([]); };
-      });
-
-      if (!rows || rows.length === 0) return null;
-
-      var legacyActive = null;
-      var meta = null;
-      var chunks = [];
-
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        if (!r || !r.draftKey) continue;
-        if (r.draftKey === 'active') legacyActive = r;
-        else if (r.draftKey === 'meta') meta = r;
-        else if (String(r.draftKey).indexOf('chunk_') === 0) chunks.push(r);
-      }
-
-      if (meta && chunks.length > 0) {
-        chunks.sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
-        var allSamples = [];
-        for (var c = 0; c < chunks.length; c++) {
-          var cs = chunks[c].samples || [];
-          for (var s = 0; s < cs.length; s++) allSamples.push(cs[s]);
-        }
-        return assembleRecoveredDraft(meta, allSamples);
-      }
-
-      return legacyActive || null;
-    } catch (e) {
-      try {
-        var raw = localStorage.getItem(DRAFT_FALLBACK_KEY);
-        if (!raw) return null;
-        var parsed = JSON.parse(raw);
-        if (parsed && parsed.isChunked && parsed.samples) {
-          return assembleRecoveredDraft(parsed, parsed.samples);
-        }
-        return parsed;
-      } catch (e2) { return null; }
-    }
-  }
-
-  async function clearActiveDraft() {
-    memoryDraftMeta = null;
-    memoryDraftSamples = [];
-    try { localStorage.removeItem(DRAFT_FALLBACK_KEY); } catch (e) {}
-    try {
-      var db = await openDB();
-      return await new Promise(function (resolve) {
-        var tx = db.transaction(STORE_DRAFTS, 'readwrite');
-        tx.objectStore(STORE_DRAFTS).clear();
-        tx.oncomplete = function () { resolve(); };
-        tx.onerror = function () { resolve(); };
       });
     } catch (e) {}
+  }
+
+  function getData() {
+    return window.SRM.harness.data;
   }
 
   window.SRM.storage = {
     loadSettings: loadSettings,
     saveSettings: saveSettings,
-    saveTestRecord: saveTestRecord,
-    getAllTestRecords: getAllTestRecords,
-    deleteTestRecord: deleteTestRecord,
-    appendDraftChunk: appendDraftChunk,
-    saveActiveDraft: saveActiveDraft,
-    getActiveDraft: getActiveDraft,
-    clearActiveDraft: clearActiveDraft
+    saveTestRecord: function (rec) { return getData().saveTestRecord(rec); },
+    getAllTestRecords: function () { return getData().getAllTestRecords(); },
+    deleteTestRecord: function (id) { return getData().deleteTestRecord(id); },
+    appendDraftChunk: function (meta, samples, seq) { return getData().appendDraftChunk(meta, samples, seq); },
+    saveActiveDraft: function (draft) { return getData().saveActiveDraft(draft); },
+    getActiveDraft: function () { return getData().getActiveDraft(); },
+    clearActiveDraft: function () { return getData().clearActiveDraft(); }
   };
 })();

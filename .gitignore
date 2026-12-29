@@ -8,3 +8,4 @@ ui-debug.log
 .env
 .env.local
 .fallow/
+*.zip

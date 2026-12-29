@@ -106,34 +106,3 @@ export function computeTimeWeightedPower(samples) {
     activeDurationS: Number(activeDt.toFixed(2)),
   };
 }
-
-/**
- * Bygger en 9-byte binær SRM-kommandoframe inkl. toerkomplement-checksum.
- * @param {number} cmd - SRM kommando-byte (f.eks. 0x13, 0x14, 0x23).
- * @param {number} [d0] - Databyte 0.
- * @param {number} [d1] - Databyte 1.
- * @param {number} [d2] - Databyte 2.
- * @param {number} [d3] - Databyte 3.
- * @returns {Uint8Array} 9-byte seriel kommando.
- */
-export function buildSrmCommandFrame(cmd, d0 = 0, d1 = 0, d2 = 0, d3 = 0) {
-  const b0 = d0 & 0xff;
-  const b1 = d1 & 0xff;
-  const b2 = d2 & 0xff;
-  const b3 = d3 & 0xff;
-  const sum = (0x20 + (cmd & 0xff) + b0 + b1 + b2 + b3) & 0xff;
-  const cs = (256 - sum) & 0xff;
-  return new Uint8Array([0x04, 0x30, 0x20, cmd & 0xff, b0, b1, b2, b3, cs]);
-}
-
-/**
- * Validerer checksum på en 10-byte SRM-svarpakke (`0x06 0x04 0x20 0x20 ...`).
- * @param {ArrayLike<number>} pkt - 10-byte svarpakke fra COM-port.
- * @returns {boolean} True hvis pakken har gyldig header og checksum.
- */
-export function isValidSrmReplyPacket(pkt) {
-  if (!pkt || pkt.length < 10) return false;
-  if (pkt[0] !== 0x06 || pkt[1] !== 0x04 || pkt[2] !== 0x20 || pkt[3] !== 0x20) return false;
-  const sum = (pkt[3] + pkt[4] + pkt[5] + pkt[6] + pkt[7] + pkt[8]) & 0xff;
-  return ((256 - sum) & 0xff) === pkt[9];
-}

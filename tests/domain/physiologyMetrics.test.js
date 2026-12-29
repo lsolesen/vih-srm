@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildSrmCommandFrame,
   computeKuipersWmax,
   computeTimeWeightedPower,
   computeWingateFatigue,
-  isValidSrmReplyPacket,
 } from '../../src/domain/physiologyMetrics.js';
 
 describe('physiologyMetrics – Kuipers Wmax, Wingate & Trapez-energi', () => {
@@ -38,21 +36,5 @@ describe('physiologyMetrics – Kuipers Wmax, Wingate & Trapez-energi', () => {
     // Energi: 200*1 + 250*1 + 300*1 = 750 J -> 250.0 W snit, 0.8 kJ
     expect(stats.meanWatts).toBe(250);
     expect(stats.totalKj).toBe(0.8);
-  });
-
-  it('bygger gyldige SRM 9-byte frames og validerer 10-byte svar-checksum', () => {
-    const frame = buildSrmCommandFrame(0x13, 0x00, 0x00, 0x00, 0x01);
-    expect(frame.length).toBe(9);
-    expect(frame[0]).toBe(0x04);
-    expect(frame[3]).toBe(0x13);
-
-    // Konstruér gyldig 10-byte 0x13 svarpakke (170 W, svinghjul 11900)
-    const pkt = [0x06, 0x04, 0x20, 0x20, 0x13, 170, 0, 0x7c, 0x2e, 0x00];
-    const sum = (pkt[3] + pkt[4] + pkt[5] + pkt[6] + pkt[7] + pkt[8]) & 0xff;
-    pkt[9] = (256 - sum) & 0xff;
-
-    expect(isValidSrmReplyPacket(pkt)).toBe(true);
-    pkt[9] ^= 0xff;
-    expect(isValidSrmReplyPacket(pkt)).toBe(false);
   });
 });
