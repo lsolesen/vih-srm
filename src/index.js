@@ -102,6 +102,7 @@ import {
 import { drawLiveChart, scheduleLiveChartDraw, updateTargetAccuracyUI } from './ui/liveChart.js';
 import { createManualFreeControls } from './ui/manualFreeControls.js';
 import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
+import { createPerfProtocolRunner } from './ui/perfProtocolRunner.js';
 import { initPWA } from './ui/pwaBridge.js';
 import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
 import { applyAppearanceUI, applyShowHrUI, initSettingsModal } from './ui/settingsModal.js';
@@ -115,6 +116,7 @@ import {
   updateCalibrationUI,
 } from './ui/srmController.js';
 import { drawStepStaircase, drawWorkoutProfile } from './ui/stepChart.js';
+import { createStepTestRunner } from './ui/stepTestRunner.js';
 import { createWorkoutRunner } from './ui/workoutRunner.js';
 
 export const SRMHarness = {
@@ -305,6 +307,8 @@ if (typeof window !== 'undefined') {
   win.SRM.createArchiveView = createArchiveView;
   win.SRM.createManualFreeControls = createManualFreeControls;
   win.SRM.createWorkoutRunner = createWorkoutRunner;
+  win.SRM.createStepTestRunner = createStepTestRunner;
+  win.SRM.createPerfProtocolRunner = createPerfProtocolRunner;
 
   const bootCloudUI = () => {
     initTeacherCloudUI({ getDefaultSchoolId: () => 'vih-lab' });
