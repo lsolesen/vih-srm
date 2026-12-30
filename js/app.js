@@ -2083,217 +2083,21 @@
   }
 
 
+  var archiveView = window.SRM.createArchiveView({
+    state: state,
+    onRefreshWingateDetail: function () { refreshWingateView('detail'); },
+    onSwitchToTestsView: function () { switchView('tests'); }
+  });
+
   function applyAppearanceUI() {
-    if (window.SRM.charts.invalidateThemeCache) window.SRM.charts.invalidateThemeCache();
-    var theme = document.documentElement.getAttribute('data-theme') || 'dark';
-    var skin = document.documentElement.getAttribute('data-skin') || 'lab';
-    var brand = (el('brandNameInput') && el('brandNameInput').value.trim()) || 'SRM Lab';
-
-    if (el('brandTitleText')) el('brandTitleText').textContent = brand;
-    if (el('themeToggleBtn')) el('themeToggleBtn').innerHTML = theme === 'dark' ? '&#9728;' : '&#9790;';
-    if (el('themeDarkBtn')) el('themeDarkBtn').classList.toggle('active', theme === 'dark');
-    if (el('themeLightBtn')) el('themeLightBtn').classList.toggle('active', theme === 'light');
-    if (el('skinLabBtn')) el('skinLabBtn').classList.toggle('active', skin === 'lab');
-    if (el('skinSrmBtn')) el('skinSrmBtn').classList.toggle('active', skin === 'srm');
-
-    var metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      var bgCol = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0f172a';
-      metaTheme.setAttribute('content', bgCol);
-    }
-
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
-    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
-      window.SRM.charts.drawStepStaircase(stepCanvas, state);
-    }
+    window.SRM.settingsModal.applyAppearanceUI({ state: state, canvas: canvas, stepCanvas: stepCanvas });
   }
-
   function applyShowHrUI() {
-    state.showHr = el('showHrToggle') ? el('showHrToggle').checked : false;
-    if (el('hrMetricCard')) {
-      el('hrMetricCard').style.display = state.showHr ? 'block' : 'none';
-    }
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
+    window.SRM.settingsModal.applyShowHrUI({ state: state, canvas: canvas });
   }
-
-  async function renderRecentTests(all) {
-    var sec = el('recentTestsSection');
-    var listEl = el('recentTestsList');
-    if (!sec || !listEl) return;
-    if (!all || all.length === 0) {
-      sec.style.display = 'none';
-      listEl.innerHTML = '';
-      return;
-    }
-    sec.style.display = 'block';
-    var top3 = all.slice(0, 3);
-    if (el('recentTestsCount')) el('recentTestsCount').textContent = Math.min(all.length, 3);
-    var html = '';
-    for (var i = 0; i < top3.length; i++) {
-      var t = top3[i];
-      html += '<div class="recent-item">' +
-        '<div class="recent-item-meta">' +
-          '<strong>' + escapeHtml(t.name) + '</strong>' +
-          '<span>' + t.durationS + 's &bull; Gns ' + t.avgWatts + ' W &bull; Peak ' + t.peakWatts + ' W</span>' +
-        '</div>' +
-        '<div class="recent-item-btns">' +
-          '<button type="button" data-recent-action="fit" data-id="' + t.id + '">FIT</button>' +
-          '<button type="button" data-recent-action="json" data-id="' + t.id + '">JSON</button>' +
-          '<button type="button" data-recent-action="csv" data-id="' + t.id + '">CSV</button>' +
-        '</div>' +
-      '</div>';
-    }
-    listEl.innerHTML = html;
-  }
-
-  async function updateNavTestCount() {
-    var all = await window.SRM.storage.getAllTestRecords();
-    el('navTestCount').textContent = all.length;
-    renderRecentTests(all);
-  }
-
-  async function renderComparePanel(allTests) {
-    var panel = el('compareTestsPanel');
-    var clearBtn = el('clearCompareBtn');
-    var hintPill = el('compareHintPill');
-    if (!panel) return;
-    var list = allTests || (await window.SRM.storage.getAllTestRecords());
-    var picked = [];
-    for (var i = 0; i < compareSelectedIds.length; i++) {
-      for (var j = 0; j < list.length; j++) {
-        if (list[j].id === compareSelectedIds[i]) { picked.push(list[j]); break; }
-      }
-    }
-    if (clearBtn) clearBtn.style.display = picked.length > 0 ? 'inline-flex' : 'none';
-    if (hintPill) {
-      hintPill.textContent = picked.length === 1
-        ? '1 test valgt – vælg 1 test mere i kolonnen "Sml." for overlay-sammenligning'
-        : (picked.length >= 2 ? 'Sammenligner 2 valgte tests (A vs. B)' : 'Markér 2 tests i "Sml." for direkte overlay-sammenligning');
-    }
-    if (picked.length < 2) {
-      panel.style.display = 'none';
-      return;
-    }
-    var A = picked[0], B = picked[1];
-    panel.style.display = 'block';
-    if (el('compareTestsTitle')) {
-      el('compareTestsTitle').textContent = 'Sammenligning: A (' + A.name + ')  vs.  B (' + B.name + ')';
-    }
-    var dAvg = (Number(B.avgWatts) || 0) - (Number(A.avgWatts) || 0);
-    var dPeak = (Number(B.peakWatts) || 0) - (Number(A.peakWatts) || 0);
-    var kjA = (A.summary && A.summary.totalKj) || 0;
-    var kjB = (B.summary && B.summary.totalKj) || 0;
-    var dKj = Number((kjB - kjA).toFixed(1));
-    function fmtD(v, unit) { return (v > 0 ? '+' : '') + v + ' ' + unit; }
-    if (el('compareDeltaGrid')) {
-      el('compareDeltaGrid').innerHTML =
-        '<div class="res-item"><div class="k">Gns. Effekt (A → B)</div><div class="v">' + A.avgWatts + ' → ' + B.avgWatts + ' W (' + fmtD(dAvg, 'W') + ')</div></div>' +
-        '<div class="res-item"><div class="k">Peak Effekt (A → B)</div><div class="v">' + A.peakWatts + ' → ' + B.peakWatts + ' W (' + fmtD(dPeak, 'W') + ')</div></div>' +
-        '<div class="res-item"><div class="k">Varighed (A → B)</div><div class="v">' + A.durationS + 's → ' + B.durationS + 's</div></div>' +
-        '<div class="res-item"><div class="k">Arbejde (A → B)</div><div class="v">' + kjA + ' → ' + kjB + ' kJ (' + fmtD(dKj, 'kJ') + ')</div></div>';
-    }
-    if (el('compareOverlayCanvas') && window.SRM.charts.drawComparisonOverlayChart) {
-      window.SRM.charts.drawComparisonOverlayChart(el('compareOverlayCanvas'), A, B);
-    }
-  }
-
-  function openSavedTestDetail(test, allTests) {
-    if (!test) return;
-    var sumObj = test.summary || window.SRM.metrics.computeProtocolSummary(
-      test.samples || [],
-      { testType: test.testType, athleteWeight: test.athleteWeight || 75 }
-    );
-    activeDetailTest = Object.assign({}, test, { summary: sumObj });
-    detailSprintFocusMode = (sumObj.stages && sumObj.stages.length > 1 && (test.testType === 'PEAK_6S' || test.testType === 'WINGATE_30'))
-      ? 'OVERLAY'
-      : 'BEST';
-
-    el('selectedTestDetail').style.display = 'block';
-    el('detailTitle').textContent = test.name;
-    var flagsTxt = (test.qcFlags && test.qcFlags.length) ? (' • Flag: ' + test.qcFlags.join(', ')) : '';
-    el('detailMeta').textContent =
-      new Date(test.createdAt).toLocaleString('da-DK') + ' • Type: ' + (test.testType || 'GENERAL') +
-      ' • Vægt: ' + (test.athleteWeight || 75) + ' kg • ' + test.sampleCount + ' målinger • QC: ' + test.qcStatus + flagsTxt;
-
-    if (allTests && allTests.length > 0) {
-      var idx = -1;
-      for (var ti = 0; ti < allTests.length; ti++) {
-        if (allTests[ti].id === test.id) { idx = ti; break; }
-      }
-      if (el('detailPrevBtn')) el('detailPrevBtn').disabled = idx <= 0;
-      if (el('detailNextBtn')) el('detailNextBtn').disabled = (idx === -1 || idx >= allTests.length - 1);
-    }
-
-    el('detailMetricsGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(sumObj);
-    if (el('detailWingateWrap') && el('detailWingateCanvas')) {
-      var isWgOrPeak = (test.testType === 'WINGATE_30' || test.testType === 'PEAK_6S');
-      el('detailWingateWrap').style.display = isWgOrPeak ? 'block' : 'none';
-      if (isWgOrPeak) {
-        if (el('detailWingateTitle')) {
-          el('detailWingateTitle').textContent = test.testType === 'WINGATE_30'
-            ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
-            : '6s Peak Power – Sprint- & Kadenceprofil';
-        }
-        refreshWingateView('detail');
-      }
-    }
-    if (el('detailStagesWrap')) {
-      el('detailStagesWrap').innerHTML = window.SRM.metrics.renderStagesTableHtml(sumObj.stages, sumObj);
-    }
-    var series = [];
-    for (var k = 0; k < test.samples.length; k++) {
-      var s = test.samples[k];
-      series.push({ w: Number(s.watts) || 0, c: Number(s.cadence_est) || 0, hr: Number(s.hr_bpm) || 0, t: Number(s.target_watts) || 0, marker: s.marker ? String(s.marker).split('@')[0] : '' });
-    }
-    window.SRM.charts.drawLiveChart(el('detailChart'), series, false, state);
-  }
-
-  async function renderTestsList() {
-    var wrap = el('testsTableWrap');
-    var tests = await window.SRM.storage.getAllTestRecords();
-    el('navTestCount').textContent = tests.length;
-    if (tests.length === 0) {
-      wrap.innerHTML = '<div class="empty-state">Ingen gemte testgange endnu. Start en protokol under "Live Test" eller indlæs en JSON-backup.</div>';
-      renderComparePanel([]);
-      return;
-    }
-
-    var html = '<table><thead><tr><th style="width:42px;">Sml.</th><th>Testnavn (Klik for detaljer)</th><th>Type</th><th>Tidspunkt</th><th>Varighed</th><th>Gns / Peak</th><th>Nøgletal</th><th>QC</th><th>Handlinger</th></tr></thead><tbody>';
-    for (var i = 0; i < tests.length; i++) {
-      var t = tests[i];
-      var dt = new Date(t.createdAt).toLocaleString('da-DK');
-      var badgeCls = t.qcStatus === 'OK' ? 'badge-ok' : (t.qcStatus === 'FEJL' ? 'badge-bad' : 'badge-warn');
-      var isCmp = compareSelectedIds.indexOf(t.id) !== -1;
-      var isActRow = activeDetailTest && activeDetailTest.id === t.id;
-      var keyMetric = '--';
-      if (t.summary) {
-        if (t.summary.wmax) keyMetric = 'Wmax: ' + t.summary.wmax + ' W (' + t.summary.wmaxWkg + ' W/kg)';
-        else if (t.testType === 'WINGATE_30') keyMetric = 'FI: ' + t.summary.fatigueIndexPct + '% • ' + t.summary.peakWkg + ' W/kg';
-        else if (t.testType === 'PEAK_6S') keyMetric = '6s: ' + (t.summary.best6sW || t.avgWatts) + 'W • Peak: ' + t.peakWatts + 'W';
-        else if (t.testType === 'ALLOUT_5M') keyMetric = t.summary.meanWkg + ' W/kg • ' + t.summary.totalKj + ' kJ';
-        else if (t.summary.meanWkg) keyMetric = t.summary.meanWkg + ' W/kg';
-      }
-      html += '<tr class="' + (isActRow ? 'test-row-active' : '') + '">' +
-        '<td><input type="checkbox" data-action="cmp" data-id="' + t.id + '"' + (isCmp ? ' checked' : '') + ' title="Vælg op til 2 tests til sammenligning" /></td>' +
-        '<td style="cursor:pointer;" data-action="open" data-id="' + t.id + '"><strong data-action="open" data-id="' + t.id + '">' + escapeHtml(t.name) + '</strong></td>' +
-        '<td>' + escapeHtml(t.testType || 'GENERAL') + '</td>' +
-        '<td>' + escapeHtml(dt) + '</td>' +
-        '<td>' + t.durationS + 's</td>' +
-        '<td>' + t.avgWatts + ' W / <strong>' + t.peakWatts + ' W</strong></td>' +
-        '<td>' + escapeHtml(keyMetric) + '</td>' +
-        '<td><span class="badge ' + badgeCls + '">' + t.qcStatus + '</span></td>' +
-        '<td class="row">' +
-          '<button type="button" data-action="open" data-id="' + t.id + '">Åbn</button>' +
-          '<button type="button" data-action="fit" data-id="' + t.id + '">FIT</button>' +
-          '<button type="button" data-action="json" data-id="' + t.id + '">JSON</button>' +
-          '<button type="button" data-action="csv" data-id="' + t.id + '">CSV</button>' +
-          '<button type="button" class="btn-danger" data-action="del" data-id="' + t.id + '">Slet</button>' +
-        '</td></tr>';
-    }
-    html += '</tbody></table>';
-    wrap.innerHTML = html;
-    renderComparePanel(tests);
-  }
+  function updateNavTestCount() { return archiveView.updateNavTestCount(); }
+  function renderTestsList() { return archiveView.renderTestsList(); }
+  function checkCrashDraft() { return archiveView.checkCrashDraft(); }
 
   function switchView(view) {
     el('viewLive').style.display = view === 'live' ? '' : 'none';
@@ -2398,7 +2202,8 @@
     if (lastCompletedLiveRecord && el('liveWingateWrap') && el('liveWingateWrap').style.display !== 'none') {
       window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), lastCompletedLiveRecord, false, { stageMode: liveSprintFocusMode });
     }
-    if (activeDetailTest && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
+    var _actDet = archiveView.getActiveDetailTest();
+    if (_actDet && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
       if (el('detailWingateWrap') && el('detailWingateWrap').style.display !== 'none') {
         window.SRM.charts.drawWingateAnalysisChart(el('detailWingateCanvas'), activeDetailTest, false, { stageMode: detailSprintFocusMode });
       }
@@ -2847,51 +2652,14 @@
     chartRo.observe(canvas.parentElement);
   }
 
-  function selectSettingsTab(tab) {
-    if (el('sTabHardware')) el('sTabHardware').classList.toggle('active', tab === 'hardware');
-    if (el('sTabAppearance')) el('sTabAppearance').classList.toggle('active', tab === 'appearance');
-    if (el('sTabBackup')) el('sTabBackup').classList.toggle('active', tab === 'backup');
-    if (el('sPanelHardware')) el('sPanelHardware').style.display = tab === 'hardware' ? 'block' : 'none';
-    if (el('sPanelAppearance')) el('sPanelAppearance').style.display = tab === 'appearance' ? 'block' : 'none';
-    if (el('sPanelBackup')) el('sPanelBackup').style.display = tab === 'backup' ? 'block' : 'none';
-  }
-  if (el('sTabHardware')) el('sTabHardware').addEventListener('click', function () { selectSettingsTab('hardware'); });
-  if (el('sTabAppearance')) el('sTabAppearance').addEventListener('click', function () { selectSettingsTab('appearance'); });
-  if (el('sTabBackup')) el('sTabBackup').addEventListener('click', function () { selectSettingsTab('backup'); });
-
-  el('settingsBtn').addEventListener('click', function () {
-    el('backupStatusMsg').textContent = '';
-    el('settingsModal').classList.add('open');
-  });
-  el('closeSettingsBtn').addEventListener('click', function () { el('settingsModal').classList.remove('open'); });
-  el('saveSettingsBtn').addEventListener('click', function () {
-    window.SRM.storage.saveSettings();
-    window.SRM.protocol.updateCalibrationUI(state);
-    updateLiveGearIndicator();
-    el('settingsModal').classList.remove('open');
-  });
-  el('resetSettingsBtn').addEventListener('click', function () {
-    el('baudRate').value = '19200';
-    if (el('labelSlope')) el('labelSlope').value = '20.82';
-    el('wattScale').value = '1.000';
-    el('cadDiv').value = '32';
-    if (el('hrDiv')) el('hrDiv').value = '32';
-    if (el('gear12Ratio')) el('gear12Ratio').value = '132.25';
-    updateLiveGearIndicator();
-    window.SRM.storage.saveSettings();
-    window.SRM.protocol.updateCalibrationUI(state);
-  });
-  el('settingsModal').addEventListener('click', function (e) {
-    if (e.target === el('settingsModal')) el('settingsModal').classList.remove('open');
-  });
-  el('exportBackupBtn').addEventListener('click', window.SRM.exporter.exportFullBackupJson);
-  el('importBackupTriggerBtn').addEventListener('click', function () { el('importBackupFile').click(); });
-  el('importBackupFile').addEventListener('change', function (e) {
-    if (e.target.files && e.target.files[0]) {
-      window.SRM.exporter.importBackupJsonFile(e.target.files[0], async function () {
-        await updateNavTestCount();
-        await renderTestsList();
-      });
+  window.SRM.settingsModal.initSettingsModal({
+    state: state,
+    canvas: canvas,
+    stepCanvas: stepCanvas,
+    updateLiveGearIndicator: updateLiveGearIndicator,
+    onBackupImported: async function () {
+      await updateNavTestCount();
+      await renderTestsList();
     }
   });
 
@@ -2923,75 +2691,7 @@
     window.SRM.exporter.downloadCSV(safe + '.csv', state.samples);
   });
 
-  el('testsTableWrap').addEventListener('click', async function (e) {
-    var btn = e.target;
-    if (!btn || !btn.getAttribute) return;
-    var action = btn.getAttribute('data-action');
-    if (!action) return;
-    var id = Number(btn.getAttribute('data-id'));
-    var all = await window.SRM.storage.getAllTestRecords();
-    var test = null;
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].id === id) { test = all[i]; break; }
-    }
-
-    if (action === 'cmp') {
-      var pos = compareSelectedIds.indexOf(id);
-      if (pos !== -1) {
-        compareSelectedIds.splice(pos, 1);
-      } else {
-        if (compareSelectedIds.length >= 2) compareSelectedIds.shift();
-        compareSelectedIds.push(id);
-      }
-      await renderTestsList();
-      return;
-    }
-    if (action === 'open' && test) {
-      openSavedTestDetail(test, all);
-      await renderTestsList();
-    } else if (action === 'fit' && test) {
-      var safeFit = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-      window.SRM.exporter.downloadFIT(safeFit + '.fit', test);
-    } else if (action === 'json' && test) {
-      var safeJson = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-      window.SRM.exporter.downloadTestJSON(safeJson + '.json', test);
-    } else if (action === 'csv' && test) {
-      var safeCsv = (test.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-      window.SRM.exporter.downloadCSV(safeCsv + '.csv', test.samples);
-    } else if (action === 'del') {
-      var cPos = compareSelectedIds.indexOf(id);
-      if (cPos !== -1) compareSelectedIds.splice(cPos, 1);
-      await window.SRM.storage.deleteTestRecord(id);
-      if (activeDetailTest && activeDetailTest.id === id) {
-        el('selectedTestDetail').style.display = 'none';
-        activeDetailTest = null;
-      }
-      await renderTestsList();
-    }
-  });
-
-  el('detailExportFitBtn').addEventListener('click', function () {
-    if (!activeDetailTest) return;
-    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-    window.SRM.exporter.downloadFIT(safe + '.fit', activeDetailTest);
-  });
-  el('detailExportJsonBtn').addEventListener('click', function () {
-    if (!activeDetailTest) return;
-    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-    window.SRM.exporter.downloadTestJSON(safe + '.json', activeDetailTest);
-  });
-  el('detailExportCsvBtn').addEventListener('click', function () {
-    if (!activeDetailTest) return;
-    var safe = (activeDetailTest.name || 'srm-test').replace(/[^a-zA-Z0-9_-]+/g, '-');
-    window.SRM.exporter.downloadCSV(safe + '.csv', activeDetailTest.samples);
-  });
-  el('detailPrintBtn').addEventListener('click', function () {
-    if (activeDetailTest) window.SRM.exporter.printTestReport(activeDetailTest);
-  });
-  el('detailCloseBtn').addEventListener('click', function () {
-    el('selectedTestDetail').style.display = 'none';
-    activeDetailTest = null;
-  });
+  archiveView.bindEvents();
 
   if (el('swapCockpitBtn')) {
     el('swapCockpitBtn').addEventListener('click', function () {
@@ -3000,35 +2700,6 @@
       document.body.setAttribute('data-cockpit-side', next);
       window.SRM.storage.saveSettings();
       setTimeout(redrawAllVisibleCharts, 25);
-    });
-  }
-
-  async function stepDetailTest(delta) {
-    if (!activeDetailTest) return;
-    var all = await window.SRM.storage.getAllTestRecords();
-    var idx = -1;
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].id === activeDetailTest.id) { idx = i; break; }
-    }
-    var nextIdx = idx + delta;
-    if (idx !== -1 && nextIdx >= 0 && nextIdx < all.length) {
-      openSavedTestDetail(all[nextIdx], all);
-      await renderTestsList();
-    }
-  }
-  if (el('detailPrevBtn')) el('detailPrevBtn').addEventListener('click', function () { stepDetailTest(-1); });
-  if (el('detailNextBtn')) el('detailNextBtn').addEventListener('click', function () { stepDetailTest(1); });
-
-  if (el('clearCompareBtn')) {
-    el('clearCompareBtn').addEventListener('click', function () {
-      compareSelectedIds = [];
-      renderTestsList();
-    });
-  }
-  if (el('closeComparePanelBtn')) {
-    el('closeComparePanelBtn').addEventListener('click', function () {
-      compareSelectedIds = [];
-      renderTestsList();
     });
   }
 
@@ -3052,7 +2723,7 @@
     el('detailSprintTabs').addEventListener('click', function (e) {
       var v = e.target && e.target.getAttribute ? e.target.getAttribute('data-detail-sprint') : null;
       if (!v) return;
-      detailSprintFocusMode = v;
+      archiveView.setDetailSprintFocusMode(v);
       refreshWingateView('detail');
     });
   }
@@ -3060,7 +2731,7 @@
     el('detailStagesWrap').addEventListener('click', function (e) {
       var tr = e.target && e.target.closest ? e.target.closest('tr[data-sprint-stage]') : null;
       if (!tr) return;
-      detailSprintFocusMode = tr.getAttribute('data-sprint-stage') || 'BEST';
+      archiveView.setDetailSprintFocusMode(tr.getAttribute('data-sprint-stage') || 'BEST');
       refreshWingateView('detail');
     });
   }
@@ -3124,29 +2795,6 @@
       setRiderMode(false);
     }
   });
-
-  // Crash draft recovery
-  async function checkCrashDraft() {
-    var draft = await window.SRM.storage.getActiveDraft();
-    if (draft && draft.samples && draft.samples.length > 5) {
-      el('draftBanner').style.display = 'flex';
-      el('draftBannerText').textContent =
-        ' "' + (draft.name || 'Uden navn') + '" (' + draft.samples.length + ' målinger fra ' +
-        new Date(draft.createdAt).toLocaleString('da-DK') + ')';
-
-      el('recoverDraftBtn').onclick = async function () {
-        await window.SRM.storage.saveTestRecord(draft);
-        await window.SRM.storage.clearActiveDraft();
-        el('draftBanner').style.display = 'none';
-        await updateNavTestCount();
-        switchView('tests');
-      };
-      el('discardDraftBtn').onclick = async function () {
-        await window.SRM.storage.clearActiveDraft();
-        el('draftBanner').style.display = 'none';
-      };
-    }
-  }
 
   // Init
   window.SRM.storage.loadSettings();

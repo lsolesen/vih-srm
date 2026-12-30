@@ -74,6 +74,7 @@ import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
 import { startSrmSimulator } from './hardware/srmSimulator.js';
 import { createInitialLabState } from './state/labState.js';
 import { drawComparisonOverlayChart, drawWingateAnalysisChart } from './ui/analysisCharts.js';
+import { createArchiveView } from './ui/archiveView.js';
 import { isAudioEnabled, playBeep, setAudioEnabled } from './ui/audio.js';
 import { initLabBootstrap } from './ui/bootstrap.js';
 import { invalidateThemeCache } from './ui/chartCanvas.js';
@@ -102,6 +103,7 @@ import { drawLiveChart, scheduleLiveChartDraw, updateTargetAccuracyUI } from './
 import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
 import { initPWA } from './ui/pwaBridge.js';
 import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
+import { applyAppearanceUI, applyShowHrUI, initSettingsModal } from './ui/settingsModal.js';
 import {
   connectSerial,
   disconnectSerial,
@@ -293,6 +295,12 @@ if (typeof window !== 'undefined') {
     disconnectSerial,
     startSimulator,
   };
+  win.SRM.settingsModal = {
+    applyAppearanceUI,
+    applyShowHrUI,
+    initSettingsModal,
+  };
+  win.SRM.createArchiveView = createArchiveView;
 
   const bootCloudUI = () => {
     initTeacherCloudUI({ getDefaultSchoolId: () => 'vih-lab' });
