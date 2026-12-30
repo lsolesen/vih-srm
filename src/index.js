@@ -73,8 +73,10 @@ import {
 import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
 import { startSrmSimulator } from './hardware/srmSimulator.js';
 import { createInitialLabState } from './state/labState.js';
+import { drawComparisonOverlayChart, drawWingateAnalysisChart } from './ui/analysisCharts.js';
 import { isAudioEnabled, playBeep, setAudioEnabled } from './ui/audio.js';
 import { initLabBootstrap } from './ui/bootstrap.js';
+import { invalidateThemeCache } from './ui/chartCanvas.js';
 import { initTeacherCloudUI, syncRecordIfTeacherSignedIn } from './ui/cloudArchivePanel.js';
 import { mountCloudSyncBadge } from './ui/cloudSyncBadge.js';
 import {
@@ -96,10 +98,11 @@ import {
   importBackupJsonFile,
   printTestReport,
 } from './ui/exportDownloads.js';
-import { invalidateThemeCache } from './ui/liveChart.js';
+import { drawLiveChart, scheduleLiveChartDraw, updateTargetAccuracyUI } from './ui/liveChart.js';
 import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
 import { initPWA } from './ui/pwaBridge.js';
 import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
+import { drawStepStaircase, drawWorkoutProfile } from './ui/stepChart.js';
 
 export const SRMHarness = {
   domain: {
@@ -255,6 +258,16 @@ if (typeof window !== 'undefined') {
   };
   win.SRM.pwa = {
     initPWA,
+  };
+  win.SRM.charts = {
+    invalidateThemeCache,
+    updateTargetAccuracyUI,
+    drawLiveChart,
+    scheduleLiveChartDraw,
+    drawStepStaircase,
+    drawWorkoutProfile,
+    drawWingateAnalysisChart,
+    drawComparisonOverlayChart,
   };
 
   const bootCloudUI = () => {
