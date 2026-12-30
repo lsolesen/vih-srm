@@ -7,9 +7,6 @@
     "tests/**/*.test.js",
     "tests/**/*.spec.js"
   ],
-  "ignorePatterns": [
-    "js/**"
-  ],
   "rules": {
     "circular-dependency": "error",
     "boundary-violation": "error",
@@ -36,6 +33,12 @@
         "name": "ui",
         "patterns": [
           "src/ui/**"
+        ]
+      },
+      {
+        "name": "state",
+        "patterns": [
+          "src/state/**"
         ]
       },
       {
@@ -68,6 +71,7 @@
         "from": "entry",
         "allow": [
           "ui",
+          "state",
           "data",
           "hardware",
           "domain",
@@ -77,8 +81,16 @@
       {
         "from": "ui",
         "allow": [
+          "state",
           "data",
           "hardware",
+          "domain",
+          "types"
+        ]
+      },
+      {
+        "from": "state",
+        "allow": [
           "domain",
           "types"
         ]
@@ -108,5 +120,8 @@
         "allow": []
       }
     ]
-  }
+  },
+  "ignorePatterns": [
+    "js/**"
+  ]
 }

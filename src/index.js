@@ -1,8 +1,6 @@
-import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
-import { startSrmSimulator } from './hardware/srmSimulator.js';
 /**
  * @file ES-modul indgangspunkt for 3-lags arkitekturen (`domain` -> `data` -> `ui`).
- * Kobler verificerede domænemoduler og Sky-arkiv på `window.SRM.harness` uden at bryde eksisterende views.
+ * Leverer `window.SRM.*` direkte fra ES-modulerne under Strangler Fig-migreringen.
  */
 
 import { signInTeacher, signOutTeacher, subscribeTeacherAuth } from './data/authService.js';
@@ -33,7 +31,7 @@ import {
 } from './domain/ergPhysics.js';
 import {
   buildLapSegments,
-  encodeFITBytes,
+  encodeFITBytes as encodeFitDomain,
   fitCrc16,
   serializeSamplesToCSV,
   toFitTimestamp,
@@ -50,6 +48,7 @@ import {
   computeTimeWeightedMeanRange,
   computeTotalKj,
   filterSprintActiveWindow,
+  maxInList,
 } from './domain/sprintProfile.js';
 import {
   buildSrmCommandFrame,
@@ -71,8 +70,36 @@ import {
   createBleHeartRateController,
   parseHeartRateMeasurement,
 } from './hardware/bleHeartRate.js';
+import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
+import { startSrmSimulator } from './hardware/srmSimulator.js';
+import { createInitialLabState } from './state/labState.js';
+import { isAudioEnabled, playBeep, setAudioEnabled } from './ui/audio.js';
+import { initLabBootstrap } from './ui/bootstrap.js';
 import { initTeacherCloudUI, syncRecordIfTeacherSignedIn } from './ui/cloudArchivePanel.js';
 import { mountCloudSyncBadge } from './ui/cloudSyncBadge.js';
+import {
+  escapeHtml,
+  formatTime,
+  getCanvas,
+  getEl,
+  getInput,
+  getSelect,
+  showError,
+  sleep,
+} from './ui/dom.js';
+import {
+  downloadCSV,
+  downloadFIT,
+  downloadTestJSON,
+  encodeFITBytesWithDom,
+  exportFullBackupJson,
+  importBackupJsonFile,
+  printTestReport,
+} from './ui/exportDownloads.js';
+import { invalidateThemeCache } from './ui/liveChart.js';
+import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
+import { initPWA } from './ui/pwaBridge.js';
+import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
 
 export const SRMHarness = {
   domain: {
@@ -101,7 +128,7 @@ export const SRMHarness = {
     toFitTimestamp,
     buildLapSegments,
     serializeSamplesToCSV,
-    encodeFITBytes,
+    encodeFITBytes: encodeFitDomain,
     filterSprintActiveWindow,
     computeSingleSprintProfile,
     computeTimeWeightedMeanRange,
@@ -134,17 +161,101 @@ export const SRMHarness = {
     createSrmSerialTransport,
     startSrmSimulator,
   },
+  state: {
+    createInitialLabState,
+  },
   ui: {
     mountCloudSyncBadge,
+    isAudioEnabled,
+    setAudioEnabled,
+    playBeep,
+    getEl,
+    getInput,
+    getSelect,
+    getCanvas,
+    showError,
+    formatTime,
+    escapeHtml,
+    sleep,
     initTeacherCloudUI,
     syncRecordIfTeacherSignedIn,
+    invalidateThemeCache,
   },
 };
 
 if (typeof window !== 'undefined') {
-  const win = /** @type {Window & { SRM?: Record<string, unknown> }} */ (window);
+  const win = /** @type {Window & { SRM?: Record<string, any> }} */ (window);
   win.SRM = win.SRM || {};
   win.SRM.harness = SRMHarness;
+
+  win.onerror = (message, source, lineno) => {
+    const file = source ? String(source).split('/').pop()?.split('?')[0] : 'ukendt fil';
+    showError(`JavaScript-fejl i ${file} linje ${lineno}: ${message}`);
+  };
+
+  /** @type {ReturnType<typeof createBleHeartRateController> | null} */
+  let bleCtrl = null;
+  const getBleCtrl = () => {
+    if (!bleCtrl) bleCtrl = createBleHeartRateController({ onError: showError });
+    return bleCtrl;
+  };
+
+  win.SRM.utils = {
+    el: getEl,
+    showError,
+    maxInList: (arr, getter) => maxInList(arr, getter || ((x) => Number(x) || 0)),
+    formatTime,
+    sleep,
+    escapeHtml,
+  };
+  win.SRM.audio = {
+    isEnabled: isAudioEnabled,
+    setEnabled: setAudioEnabled,
+    playBeep,
+  };
+  win.SRM.bleHr = {
+    toggleBleHr: (cb) => getBleCtrl().toggleBleHr(cb),
+    getActiveHr: () => getBleCtrl().getActiveHr(),
+    isConnected: () => getBleCtrl().isConnected(),
+  };
+  win.SRM.workout = {
+    PRESETS: WORKOUT_PRESETS,
+    parseWorkoutAuto,
+    totalDurationSec,
+  };
+  win.SRM.metrics = {
+    filterSprintActiveWindow,
+    computeSingleSprintProfile,
+    computeTimeWeightedMeanRange,
+    computeRollingBest,
+    computeTotalKj,
+    computeProtocolSummary,
+    renderSummaryCardsHtml,
+    renderStagesTableHtml,
+  };
+  win.SRM.storage = {
+    loadSettings: loadSettingsIntoDom,
+    saveSettings: saveSettingsFromDom,
+    saveTestRecord,
+    getAllTestRecords,
+    deleteTestRecord,
+    appendDraftChunk,
+    saveActiveDraft,
+    getActiveDraft,
+    clearActiveDraft,
+  };
+  win.SRM.exporter = {
+    downloadCSV,
+    downloadFIT,
+    downloadTestJSON,
+    encodeFITBytes: encodeFITBytesWithDom,
+    printTestReport,
+    exportFullBackupJson,
+    importBackupJsonFile,
+  };
+  win.SRM.pwa = {
+    initPWA,
+  };
 
   const bootCloudUI = () => {
     initTeacherCloudUI({ getDefaultSchoolId: () => 'vih-lab' });
@@ -155,3 +266,5 @@ if (typeof window !== 'undefined') {
     bootCloudUI();
   }
 }
+
+initLabBootstrap();
