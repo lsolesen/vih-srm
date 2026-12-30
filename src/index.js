@@ -102,6 +102,15 @@ import { drawLiveChart, scheduleLiveChartDraw, updateTargetAccuracyUI } from './
 import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
 import { initPWA } from './ui/pwaBridge.js';
 import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
+import {
+  connectSerial,
+  disconnectSerial,
+  getGear12RefRatio,
+  isTurboPollingMode,
+  readCalibrationRegisters,
+  startSimulator,
+  updateCalibrationUI,
+} from './ui/srmController.js';
 import { drawStepStaircase, drawWorkoutProfile } from './ui/stepChart.js';
 
 export const SRMHarness = {
@@ -268,6 +277,21 @@ if (typeof window !== 'undefined') {
     drawWorkoutProfile,
     drawWingateAnalysisChart,
     drawComparisonOverlayChart,
+  };
+  win.SRM.protocol = {
+    evaluateQC: evaluateSampleQC,
+    isTurboPollingMode,
+    getGear12RefRatio,
+    ratioForRohloffGear: (gearNum) => ratioForRohloffGear(gearNum, getGear12RefRatio()),
+    estimateRohloffGearFromRatio: (ratio) =>
+      estimateRohloffGearFromRatio(ratio, getGear12RefRatio()),
+    predictWattsAtBrakeAndFly,
+    solveFeedforwardBrake,
+    readCalibrationRegisters,
+    updateCalibrationUI,
+    connectSerial,
+    disconnectSerial,
+    startSimulator,
   };
 
   const bootCloudUI = () => {
