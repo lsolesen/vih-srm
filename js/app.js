@@ -654,523 +654,48 @@
     window.SRM.charts.scheduleLiveChartDraw(canvas, state.graphData, true, state);
   }
 
-  function buildTestRecordFromCurrentState(extraMeta) {
-    var meta = Object.assign({
-      testType: state.currentTestType,
-      athleteWeight: Number(el('athleteWeight').value) || 75,
-      stepConfig: {
-        startW: Number(el('stepStart').value) || 100,
-        incW: Number(el('stepInc').value) || 30,
-        durS: Number(el('stepDur').value) || 180
-      },
-      finalStage: state.stepStage,
-      finalSecInStage: state.stepSecElapsedInStage
-    }, extraMeta || {});
+  var recordingMgr = window.SRM.createRecordingManager({
+    state: state,
+    canvas: canvas,
+    syncWakeLock: syncWakeLock,
+    refreshTimeCard: refreshTimeCard,
+    resetLiveSplitAccumulator: resetLiveSplitAccumulator,
+    getCurrentSplitMeanWatts: getCurrentSplitMeanWatts,
+    stopStepTest: function (a, b) { return stopStepTest(a, b); },
+    stopWorkout: function (a) { return stopWorkout(a); },
+    finishPerfProtocol: function () { return finishPerfProtocol(); },
+    updateNavTestCount: function () { return updateNavTestCount(); },
+    getActiveDetailTest: function () { return archiveView.getActiveDetailTest(); },
+    getDetailSprintFocusMode: function () { return archiveView.getDetailSprintFocusMode(); }
+  });
+  var buildTestRecordFromCurrentState = recordingMgr.buildTestRecordFromCurrentState;
+  var flushDraftChunk = recordingMgr.flushDraftChunk;
+  var hidePreviousTestBanner = recordingMgr.hidePreviousTestBanner;
+  var startRecording = recordingMgr.startRecording;
+  var stopUserSessionAndSave = recordingMgr.stopUserSessionAndSave;
+  var stopAndSaveRecording = recordingMgr.stopAndSaveRecording;
+  var refreshWingateView = recordingMgr.refreshWingateView;
+  var showLiveSummaryBanner = recordingMgr.showLiveSummaryBanner;
+  var updateMarkerButtonsUI = recordingMgr.updateMarkerButtonsUI;
+  var addMarker = recordingMgr.addMarker;
 
-    var summary = window.SRM.metrics.computeProtocolSummary(state.samples, meta);
-    var durationS = state.samples.length > 0
-      ? Number(((state.samples[state.samples.length - 1].timestamp_ms - state.recStartTime) / 1000).toFixed(1))
-      : 0;
-    var hasBadLink = Boolean(state.qc.recFlags && state.qc.recFlags.LOW_LINK_QUALITY);
-    var missCount = 0;
-    for (var qi = 0; qi < state.samples.length; qi++) {
-      if (state.samples[qi].comms_ok === false) missCount++;
-    }
-    var missRatio = state.samples.length > 0 ? (missCount / state.samples.length) : 0;
-    var qcStatus = (hasBadLink || missRatio > 0.15)
-      ? 'FEJL'
-      : (state.qc.recWarnings === 0 ? 'OK' : 'ADVARSEL');
-
-    return {
-      name: state.currentTestName,
-      testType: state.currentTestType,
-      athleteWeight: meta.athleteWeight,
-      ftpWatts: el('ftpInput') ? (Number(el('ftpInput').value) || 250) : 250,
-      calibration: {
-        labelSlopeHzNm: el('labelSlope') ? (Number(el('labelSlope').value) || 20.82) : 20.82,
-        wattScale: el('wattScale') ? (Number(el('wattScale').value) || 1.0) : 1.0,
-        cadenceDivisor: el('cadDiv') ? (Number(el('cadDiv').value) || 32) : 32,
-        storedZeroOffsetHz: state.storedZo || 0,
-        liveZeroOffsetHz: state.liveZo || 0
-      },
-      createdAt: state.recStartTime,
-      durationS: durationS,
-      avgWatts: Math.round(summary.meanWatts),
-      peakWatts: summary.peakWatts,
-      sampleCount: state.samples.length,
-      markers: state.markers.slice(),
-      qcStatus: qcStatus,
-      qcWarnings: state.qc.recWarnings,
-      qcFlags: Object.keys(state.qc.recFlags),
-      summary: summary,
-      samples: state.samples
-    };
-  }
-
-  function flushDraftChunk() {
-    if (!state.recording) return;
-    var newSamples = state.samples.slice(state.draftFlushedIdx);
-    state.draftFlushedIdx = state.samples.length;
-    state.draftChunkSeq = (state.draftChunkSeq || 0) + 1;
-
-    var metaObj = {
-      name: state.currentTestName,
-      testType: state.currentTestType,
-      athleteWeight: Number(el('athleteWeight').value) || 75,
-      createdAt: state.recStartTime,
-      stepConfig: {
-        startW: Number(el('stepStart').value) || 100,
-        incW: Number(el('stepInc').value) || 30,
-        durS: Number(el('stepDur').value) || 180
-      },
-      finalStage: state.stepStage,
-      finalSecInStage: state.stepSecElapsedInStage,
-      markers: state.markers.slice(),
-      qcWarnings: state.qc.recWarnings,
-      qcFlags: Object.keys(state.qc.recFlags)
-    };
-    state._draftSavePromise = window.SRM.storage.appendDraftChunk(metaObj, newSamples, state.draftChunkSeq);
-  }
-
-  function hidePreviousTestBanner(resetGraph) {
-    if (el('liveResultBanner')) el('liveResultBanner').style.display = 'none';
-    if (el('liveResultGrid')) el('liveResultGrid').innerHTML = '';
-    if (el('liveResultStages')) el('liveResultStages').innerHTML = '';
-    if (el('liveWingateWrap')) el('liveWingateWrap').style.display = 'none';
-    if (resetGraph) {
-      state.graphData = [];
-      window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
-    }
-  }
-
-  function startRecording(defaultPrefix, testType) {
-    hidePreviousTestBanner(true);
-    if (state.recording) {
-      if (testType) state.currentTestType = testType;
-      return;
-    }
-    var typed = el('testNameInput').value.trim();
-    var prefix = defaultPrefix || 'Test';
-    state.currentTestName = typed || (prefix + ' ' + new Date().toLocaleString('da-DK'));
-    state.currentTestType = testType || 'GENERAL';
-    state.samples = [];
-    state.markers = [];
-    resetLiveSplitAccumulator('Start', '');
-    state.freeLapStage = 1;
-    state.peakWatts = 0;
-    state.best5sLive = 0;
-    if (el('mPeak')) el('mPeak').textContent = '0';
-    if (el('mPeak5sSub')) el('mPeak5sSub').textContent = 'Best 5s: 0 W';
-    state.recStartTime = Date.now();
-    state.lastDraftSaveMs = Date.now();
-    state.draftFlushedIdx = 0;
-    state.draftChunkSeq = 0;
-    state._draftSavePromise = window.SRM.storage.clearActiveDraft();
-    state.recording = true;
-    syncWakeLock();
-    state.qc.recWarnings = 0;
-    state.qc.recFlags = {};
-
-    el('sampleCount').textContent = '0';
-    el('markerCount').textContent = '0';
-    updateMarkerButtonsUI('');
-    el('qcWarnCount').textContent = '0';
-    el('recStartBtn').disabled = true;
-    el('recStopBtn').disabled = false;
-    el('addMarkerBtn').disabled = false;
-    if (el('exportLiveFitBtn')) el('exportLiveFitBtn').disabled = true;
-    if (el('exportLiveJsonBtn')) el('exportLiveJsonBtn').disabled = true;
-    if (el('exportLiveCsvBtn')) el('exportLiveCsvBtn').disabled = true;
-    el('recStateHint').textContent = '(● Optager: ' + state.currentTestName + ')';
-    el('recStateHint').style.color = '#4ade80';
-    refreshTimeCard();
-  }
-
-  async function stopUserSessionAndSave() {
-    // Sikrer at klik på "Stop & Gem" (eller Mellemrum) også stopper en aktiv Trappetest/Protokol, så uret ALDRIG kører videre i baggrunden!
-    if (state.stepActive) {
-      var finalStage = state.stepStage;
-      var finalSec = state.stepSecElapsedInStage;
-      var startW = Number(el('stepStart').value) || 100;
-      var incW = Number(el('stepInc').value) || 30;
-      var durS = Math.max(5, Number(el('stepDur').value) || 180);
-      await stopStepTest(false, el('stepPurpose').value === 'MAX');
-      if (state.recording) {
-        return await stopAndSaveRecording({
-          finalStage: finalStage,
-          finalSecInStage: finalSec,
-          stepConfig: { startW: startW, incW: incW, durS: durS }
-        });
-      }
-      return null;
-    }
-    if (state.workoutActive) {
-      await stopWorkout(false);
-      if (state.recording) return await stopAndSaveRecording();
-      return null;
-    }
-    if (state.perfActive) {
-      await finishPerfProtocol();
-      return null;
-    }
-    if (state.sprintActive) {
-      if (state.sprintTimer) clearInterval(state.sprintTimer);
-      state.sprintTimer = null;
-      state.sprintActive = false;
-      el('sprintCountdown').textContent = 'STOPPET';
-    }
-    var rGen = state.recording ? await stopAndSaveRecording() : null;
-    refreshTimeCard();
-    return rGen;
-  }
-
-  async function stopAndSaveRecording(extraMeta) {
-    if (!state.recording) return null;
-    state.recording = false;
-    syncWakeLock();
-    el('recStartBtn').disabled = false;
-    el('recStopBtn').disabled = true;
-    el('addMarkerBtn').disabled = !state.connected;
-    el('recStateHint').textContent = '(Gemt under Tests)';
-    el('recStateHint').style.color = 'var(--muted)';
-    refreshTimeCard();
-
-    if (state._draftSavePromise) {
-      try { await state._draftSavePromise; } catch (e) {}
-      state._draftSavePromise = null;
-    }
-    await window.SRM.storage.clearActiveDraft();
-
-    if (state.samples.length > 0) {
-      if (el('exportLiveFitBtn')) el('exportLiveFitBtn').disabled = false;
-      if (el('exportLiveJsonBtn')) el('exportLiveJsonBtn').disabled = false;
-      if (el('exportLiveCsvBtn')) el('exportLiveCsvBtn').disabled = false;
-      var record = buildTestRecordFromCurrentState(extraMeta);
-      await window.SRM.storage.saveTestRecord(record);
-      if (window.SRM && window.SRM.harness && window.SRM.harness.ui && window.SRM.harness.ui.syncRecordIfTeacherSignedIn) {
-        window.SRM.harness.ui.syncRecordIfTeacherSignedIn(record).catch(function () {});
-      }
-      await updateNavTestCount();
-      showLiveSummaryBanner(record);
-      return record;
-    }
-    return null;
-  }
-
-  var lastCompletedLiveRecord = null;
-  var liveSprintFocusMode = 'BEST';
-  var detailSprintFocusMode = 'BEST';
-  var compareSelectedIds = [];
-
-  function renderSprintFocusTabsHtml(record, currentMode, targetAttr) {
-    if (!record || !record.samples) return '';
-    var stages = (record.summary && record.summary.stages) || [];
-    if (stages.length < 2) return '';
-    var bestStg = String((record.summary && record.summary.bestSprintNum) || stages[0].stage || '1');
-    var effMode = currentMode === 'BEST' ? bestStg : currentMode;
-    var html = '<button type="button" class="sprint-tab-pill' + (effMode === 'OVERLAY' ? ' active' : '') + '" ' + targetAttr + '="OVERLAY">Overlay (Alle)</button>';
-    for (var i = 0; i < stages.length; i++) {
-      var sk = String(stages[i].stage);
-      var isAct = effMode === sk;
-      var star = sk === bestStg ? ' ★' : '';
-      html += '<button type="button" class="sprint-tab-pill' + (isAct ? ' active' : '') + '" ' + targetAttr + '="' + escapeHtml(sk) + '">Sprint #' + escapeHtml(sk) + star + '</button>';
-    }
-    return html;
-  }
-
-  function refreshWingateView(which) {
-    var isLive = which === 'live';
-    var rec = isLive ? lastCompletedLiveRecord : activeDetailTest;
-    if (!rec) return;
-    var tabsEl = el(isLive ? 'liveSprintTabs' : 'detailSprintTabs');
-    var canvEl = el(isLive ? 'liveWingateCanvas' : 'detailWingateCanvas');
-    var mode = isLive ? liveSprintFocusMode : detailSprintFocusMode;
-    var attr = isLive ? 'data-live-sprint' : 'data-detail-sprint';
-    if (tabsEl) tabsEl.innerHTML = renderSprintFocusTabsHtml(rec, mode, attr);
-    if (canvEl) window.SRM.charts.drawWingateAnalysisChart(canvEl, rec, false, { stageMode: mode });
-  }
-
-  function showLiveSummaryBanner(record) {
-    if (!record || !record.summary) return;
-    lastCompletedLiveRecord = record;
-    liveSprintFocusMode = (record.summary.stages && record.summary.stages.length > 1) ? 'OVERLAY' : 'BEST';
-    el('liveResultBanner').style.display = 'block';
-    el('liveResultTitle').textContent = 'Færdig: ' + record.name;
-    el('liveResultGrid').innerHTML = window.SRM.metrics.renderSummaryCardsHtml(record.summary);
-    if (el('liveWingateWrap') && el('liveWingateCanvas')) {
-      var showWg = (record.testType === 'WINGATE_30' || record.testType === 'PEAK_6S');
-      el('liveWingateWrap').style.display = showWg ? 'block' : 'none';
-      if (showWg) {
-        if (el('liveWingateTitle')) {
-          el('liveWingateTitle').textContent = record.testType === 'WINGATE_30'
-            ? '30s Wingate – Effekt, 5s-Blokke, Kadence & Fatigue Index'
-            : '6s Peak Power – Sprint- & Kadenceprofil';
-        }
-        refreshWingateView('live');
-      }
-    }
-    if (el('liveResultStages')) {
-      el('liveResultStages').innerHTML = window.SRM.metrics.renderStagesTableHtml(record.summary.stages, record.summary);
-    }
-  }
-
-  var _markerFlashTimer = null;
-
-  function updateMarkerButtonsUI(flashText) {
-    var cnt = state.markers.length;
-    var normalLabel = cnt > 0 ? ('+ Markør (M) • ' + cnt) : '+ Markør (M)';
-    var riderLabel = cnt > 0 ? ('+ Markør (' + cnt + ')') : '+ Markør';
-    if (el('addMarkerBtn')) {
-      el('addMarkerBtn').textContent = flashText || normalLabel;
-      el('addMarkerBtn').classList.toggle('marker-flash', Boolean(flashText));
-    }
-    if (el('riderMarkerBtn')) {
-      el('riderMarkerBtn').textContent = flashText || riderLabel;
-      el('riderMarkerBtn').classList.toggle('marker-flash', Boolean(flashText));
-    }
-  }
-
-  function addMarker(customLabel) {
-    var timeRunning = Boolean(state.connected || state.recording || state.stepActive || state.workoutActive || state.perfActive || state.sprintActive);
-    if (!timeRunning) return;
-
-    var elapsedNum = 0;
-    if (state.recording) elapsedNum = (Date.now() - state.recStartTime) / 1000;
-    else if (state.stepActive) elapsedNum = state.stepTotalElapsedS;
-    else if (state.workoutActive) elapsedNum = state.workoutTotalElapsedS;
-    else if (state.perfActive) elapsedNum = state.perfElapsedMs / 1000;
-    else if (state.sprintActive) elapsedNum = Math.max(0, state.sprintTotalS - state.sprintLeftS);
-
-    var elapsed = elapsedNum.toFixed(1);
-    var mNum = state.markers.length + 1;
-    var shortLbl = customLabel ? String(customLabel).split('@')[0] : ('M' + mNum);
-    var lbl = customLabel || (shortLbl + '@' + elapsed + 's');
-
-    var closedSplitAvg = getCurrentSplitMeanWatts();
-    var closedSummary = '';
-    if (closedSplitAvg !== null && (state.recording || state.markers.length > 0) && state.splitCount >= 2) {
-      closedSummary = state.splitLabelFrom + '→' + shortLbl + ': ' + closedSplitAvg + ' W';
-    }
-    resetLiveSplitAccumulator(shortLbl, closedSummary);
-
-    state.markers.push({ elapsed_s: elapsed, label: lbl, watts: state.wattsRaw, splitAvgW: closedSplitAvg, stage: state.stepStage || '' });
-    if (el('markerCount')) el('markerCount').textContent = state.markers.length;
-
-    // Gem markøren i det seneste sample hvis optagelse kører og data lige er landet, ellers på næste sample
-    if (state.recording) {
-      if (state.samples.length > 0 && !state.samples[state.samples.length - 1].marker && (Date.now() - state.samples[state.samples.length - 1].timestamp_ms) < 1200) {
-        state.samples[state.samples.length - 1].marker = lbl;
-      } else {
-        state._pendingMarkerLabel = lbl;
-      }
-    }
-
-    // Tegn straks markøren på live-grafen (uden at vente på næste serielle pakke!)
-    if (state.graphData.length > 0 && !state.graphData[state.graphData.length - 1].marker) {
-      state.graphData[state.graphData.length - 1].marker = shortLbl;
-    } else {
-      state.graphData.push({
-        w: state.wattsDisplay || 0,
-        c: state.cadence || 0,
-        hr: state.hrBpm || 0,
-        t: state.mode === 'ERG' ? state.targetWatts : 0,
-        marker: shortLbl
-      });
-    }
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
-
-    // Tydelig visuel kvittering på begge markør-knapper
-    if (_markerFlashTimer) clearTimeout(_markerFlashTimer);
-    updateMarkerButtonsUI('✓ ' + shortLbl + ' sat');
-    _markerFlashTimer = setTimeout(function () {
-      updateMarkerButtonsUI('');
-    }, 1100);
-
-    if (closedSummary && el('mWattSub')) {
-      var curWin = Number(el('rollingWindowSelect').value) || 3;
-      var rPrefix = curWin > 1 ? ('Rå: ' + state.wattsRaw + ' W') : ('1s: ' + state.wattsRaw + ' W');
-      el('mWattSub').innerHTML = escapeHtml(rPrefix) + ' &bull; <span class="split-avg-tag">' + escapeHtml(closedSummary) + '</span>';
-    }
-    playBeep(1100, 90, 'triangle');
-  }
-
-  function selectControlTab(tabName) {
-    state.activeTab = tabName;
-    el('tabErg').classList.toggle('active', tabName === 'ERG');
-    el('tabStep').classList.toggle('active', tabName === 'STEP');
-    el('tabImport').classList.toggle('active', tabName === 'IMPORT');
-    el('tabPerf').classList.toggle('active', tabName === 'PERF');
-    el('tabManual').classList.toggle('active', tabName === 'MANUAL');
-    el('tabFree').classList.toggle('active', tabName === 'FREE');
-
-    el('panelErg').style.display = tabName === 'ERG' ? 'block' : 'none';
-    el('panelStep').style.display = tabName === 'STEP' ? 'block' : 'none';
-    el('panelImport').style.display = tabName === 'IMPORT' ? 'block' : 'none';
-    el('panelPerf').style.display = tabName === 'PERF' ? 'block' : 'none';
-    el('panelManual').style.display = tabName === 'MANUAL' ? 'block' : 'none';
-    el('panelFree').style.display = tabName === 'FREE' ? 'block' : 'none';
-
-    if (tabName === 'IMPORT') {
-      if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
-        el('stepVisualWrap').style.display = 'none';
-      }
-    } else if (tabName === 'STEP') {
-      applyMode('ERG', true);
-      window.SRM.charts.drawStepStaircase(stepCanvas, state);
-    } else {
-      applyMode(tabName, true);
-    }
-  }
-
-  function applyMode(mode, keepTab) {
-    state.mode = mode;
-    state.modeChanged = true;
-    state.brakeIsIdle = true;
-
-    if (!keepTab) {
-      state.activeTab = mode;
-      el('tabErg').classList.toggle('active', mode === 'ERG');
-      el('tabStep').classList.toggle('active', false);
-      el('tabImport').classList.toggle('active', false);
-      el('tabPerf').classList.toggle('active', mode === 'PERF');
-      el('tabManual').classList.toggle('active', mode === 'MANUAL');
-      el('tabFree').classList.toggle('active', mode === 'FREE');
-
-      el('panelErg').style.display = mode === 'ERG' ? 'block' : 'none';
-      el('panelStep').style.display = 'none';
-      el('panelImport').style.display = 'none';
-      el('panelPerf').style.display = mode === 'PERF' ? 'block' : 'none';
-      el('panelManual').style.display = mode === 'MANUAL' ? 'block' : 'none';
-      el('panelFree').style.display = mode === 'FREE' ? 'block' : 'none';
-    }
-
-    if (!keepTab && state.workoutActive) stopWorkout(false);
-    if (mode !== 'ERG' && state.stepActive) stopStepTest(false, false);
-    if (mode !== 'PERF' && state.perfActive) abortPerfProtocol();
-
-    el('mTarget').textContent = mode === 'ERG'
-      ? state.targetWatts
-      : (mode === 'MANUAL' ? ('B' + state.manualBrake) : (mode === 'PERF' ? 'MAX' : 'FRI'));
-    el('mStageSub').textContent = mode === 'ERG'
-      ? ('Fast mål låst (' + state.targetWatts + ' W)')
-      : (mode === 'PERF'
-        ? 'Sprint / All-Out'
-        : (mode === 'MANUAL'
-          ? 'Fast bremse'
-          : (state.freeBrake > 0 ? ('Vej-bremse B' + state.freeBrake) : 'Kun inerti (B0)')));
-    if (mode === 'MANUAL') {
-      updateManualBrakeUI();
-    }
-    if (mode === 'FREE') {
-      state.brakeLevel = state.freeBrake;
-      el('mBrake').textContent = state.freeBrake;
-      el('mBrakeSub').textContent = state.freeBrake > 0 ? ('Fri / Vej-modstand (' + state.freeBrake + ')') : 'Fri (Kun inerti • Turbo)';
-      updateFreeRoadUI();
-    }
-
-    window.SRM.charts.updateTargetAccuracyUI(state);
-    refreshTimeCard();
-    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
-      window.SRM.charts.drawStepStaircase(stepCanvas, state);
-    }
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
-  }
-
-  var _ergLockFlashTimer = null;
-
-  function updateErgLockButtonUI(justClicked) {
-    var btn = el('applyWattBtn');
-    var inp = el('manualWatt');
-    if (!btn || !inp) return;
-    var typedW = Math.max(20, Math.min(1500, Math.round(Number(inp.value) || state.targetWatts)));
-    var isFreeErg = (state.mode === 'ERG') && !state.stepActive && !state.workoutActive;
-    var isDirty = !isFreeErg || (typedW !== state.targetWatts);
-
-    if (justClicked) {
-      if (_ergLockFlashTimer) clearTimeout(_ergLockFlashTimer);
-      btn.className = 'btn-success erg-watt-locked erg-lock-flash';
-      btn.textContent = '✓ Låst på ' + state.targetWatts + ' W';
-      _ergLockFlashTimer = setTimeout(function () {
-        btn.classList.remove('erg-lock-flash');
-        updateErgLockButtonUI(false);
-      }, 900);
-      return;
-    }
-
-    if (isDirty) {
-      btn.className = 'btn-warn';
-      btn.textContent = state.stepActive
-        ? ('Stop trappe & Lås ' + typedW + ' W')
-        : (state.workoutActive ? ('Stop protokol & Lås ' + typedW + ' W') : ('Lås ' + typedW + ' W'));
-    } else {
-      btn.className = 'btn-success erg-watt-locked';
-      btn.textContent = '✓ Låst: ' + state.targetWatts + ' W';
-    }
-  }
-
-  function lockManualErgWatts(w, customLabel) {
-    // Hvis en trappetest eller protokol kører i baggrunden, stoppes den rent (uden auto-nedkøling til 50W), så den ALDRIG overtager målwatt senere!
-    if (state.stepActive) {
-      stopStepTest(false, false);
-    }
-    if (state.workoutActive) {
-      stopWorkout(false);
-    }
-    if (state.perfActive) {
-      abortPerfProtocol();
-    }
-    if (state.mode !== 'ERG') {
-      applyMode('ERG', true);
-    }
-    setTargetWatts(w);
-    el('mStageSub').textContent = customLabel || ('Fast mål låst (' + state.targetWatts + ' W)');
-    updateErgLockButtonUI(true);
-    refreshTimeCard();
-    if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
-      window.SRM.charts.drawStepStaircase(stepCanvas, state);
-    }
-  }
-
-  function updateErgDeadbandUI() {
-    var pct = el('ergDeadbandSelect') ? (Number(el('ergDeadbandSelect').value) || 5) : (state.ergDeadbandPct || 5);
-    state.ergDeadbandPct = Math.max(2, Math.min(12, pct));
-    var tolW = Math.max(5, Math.round(state.targetWatts * (state.ergDeadbandPct / 100)));
-    if (el('ergDeadbandInfo')) {
-      el('ergDeadbandInfo').textContent = 'Ro-zone: ±' + tolW + ' W (' + (state.targetWatts - tolW) + '–' + (state.targetWatts + tolW) + ' W)';
-    }
-    window.SRM.charts.updateTargetAccuracyUI(state);
-    window.SRM.charts.drawLiveChart(canvas, state.graphData, true, state);
-  }
-
-  function setTargetWatts(w) {
-    var nextW = Math.max(20, Math.min(1500, Math.round(w)));
-    var jumpW = Math.abs(nextW - state.targetWatts);
-    if (nextW !== state.targetWatts) {
-      state.ergLockedBrake = 0;
-      state.ergAnchorCad = 0;
-      state.ergAnchorFly = 0;
-      state.ergSteadyCount = 0;
-      state._ergCadShiftTicks = 0;
-      state._ergShockTicks = 0;
-    }
-    if (jumpW >= 12) {
-      var keepFrac = jumpW <= 45 ? 0.65 : 0.40;
-      state.ergITrim = Math.round((state.ergITrim || 0) * keepFrac);
-      if (!state.brakeIsIdle && (state.stepActive || state.workoutActive || jumpW >= 20)) {
-        state._ergStepTransitionPending = true;
-      }
-    }
-    state.targetWatts = nextW;
-    el('manualWatt').value = state.targetWatts;
-    if (state.mode === 'ERG') {
-      el('mTarget').textContent = state.targetWatts;
-      if (!state.stepActive && !state.workoutActive) {
-        el('mStageSub').textContent = 'Fast mål låst (' + state.targetWatts + ' W)';
-      }
-    }
-    updateErgLockButtonUI(false);
-    updateErgDeadbandUI();
-  }
+  var ergMode = window.SRM.createErgModeControls({
+    state: state,
+    canvas: canvas,
+    stepCanvas: stepCanvas,
+    refreshTimeCard: refreshTimeCard,
+    stopWorkout: function (a) { return stopWorkout(a); },
+    stopStepTest: function (a, b) { return stopStepTest(a, b); },
+    abortPerfProtocol: function (s) { return abortPerfProtocol(s); },
+    updateManualBrakeUI: function () { return updateManualBrakeUI(); },
+    updateFreeRoadUI: function () { return updateFreeRoadUI(); }
+  });
+  var selectControlTab = ergMode.selectControlTab;
+  var applyMode = ergMode.applyMode;
+  var updateErgLockButtonUI = ergMode.updateErgLockButtonUI;
+  var lockManualErgWatts = ergMode.lockManualErgWatts;
+  var updateErgDeadbandUI = ergMode.updateErgDeadbandUI;
+  var setTargetWatts = ergMode.setTargetWatts;
 
   var stepRunner = window.SRM.createStepTestRunner({
     state: state,
@@ -1372,8 +897,9 @@
     if (!window.SRM.charts.drawWorkoutProfile(stepCanvas, state)) {
       window.SRM.charts.drawStepStaircase(stepCanvas, state);
     }
-    if (lastCompletedLiveRecord && el('liveWingateWrap') && el('liveWingateWrap').style.display !== 'none') {
-      window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), lastCompletedLiveRecord, false, { stageMode: liveSprintFocusMode });
+    var _lastLiveRec = recordingMgr.getLastCompletedLiveRecord();
+    if (_lastLiveRec && el('liveWingateWrap') && el('liveWingateWrap').style.display !== 'none') {
+      window.SRM.charts.drawWingateAnalysisChart(el('liveWingateCanvas'), _lastLiveRec, false, { stageMode: recordingMgr.getLiveSprintFocusMode() });
     }
     var _actDet = archiveView.getActiveDetailTest();
     if (_actDet && el('selectedTestDetail') && el('selectedTestDetail').style.display !== 'none') {
@@ -1880,7 +1406,7 @@
     el('liveSprintTabs').addEventListener('click', function (e) {
       var v = e.target && e.target.getAttribute ? e.target.getAttribute('data-live-sprint') : null;
       if (!v) return;
-      liveSprintFocusMode = v;
+      recordingMgr.setLiveSprintFocusMode(v);
       refreshWingateView('live');
     });
   }
@@ -1888,7 +1414,7 @@
     el('liveResultStages').addEventListener('click', function (e) {
       var tr = e.target && e.target.closest ? e.target.closest('tr[data-sprint-stage]') : null;
       if (!tr) return;
-      liveSprintFocusMode = tr.getAttribute('data-sprint-stage') || 'BEST';
+      recordingMgr.setLiveSprintFocusMode(tr.getAttribute('data-sprint-stage') || 'BEST');
       refreshWingateView('live');
     });
   }

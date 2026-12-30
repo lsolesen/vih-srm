@@ -90,6 +90,7 @@ import {
   showError,
   sleep,
 } from './ui/dom.js';
+import { createErgModeControls } from './ui/ergModeControls.js';
 import {
   downloadCSV,
   downloadFIT,
@@ -104,6 +105,7 @@ import { createManualFreeControls } from './ui/manualFreeControls.js';
 import { renderStagesTableHtml, renderSummaryCardsHtml } from './ui/metricsRenderer.js';
 import { createPerfProtocolRunner } from './ui/perfProtocolRunner.js';
 import { initPWA } from './ui/pwaBridge.js';
+import { createRecordingManager } from './ui/recordingManager.js';
 import { loadSettingsIntoDom, saveSettingsFromDom } from './ui/settingsDomBridge.js';
 import { applyAppearanceUI, applyShowHrUI, initSettingsModal } from './ui/settingsModal.js';
 import {
@@ -309,6 +311,8 @@ if (typeof window !== 'undefined') {
   win.SRM.createWorkoutRunner = createWorkoutRunner;
   win.SRM.createStepTestRunner = createStepTestRunner;
   win.SRM.createPerfProtocolRunner = createPerfProtocolRunner;
+  win.SRM.createRecordingManager = createRecordingManager;
+  win.SRM.createErgModeControls = createErgModeControls;
 
   const bootCloudUI = () => {
     initTeacherCloudUI({ getDefaultSchoolId: () => 'vih-lab' });
