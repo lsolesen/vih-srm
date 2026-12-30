@@ -118,8 +118,8 @@ if (!swContent.includes('/* __VITE_BUNDLE_ASSETS__ */')) {
 
 const versionChecks = [
   { file: 'index.html', pattern: /id="appVersionText">v([^<]+)</ },
-  { file: 'js/app.js', pattern: /appVersion:\s*['"]([^'"]+)['"]/ },
-  { file: 'js/pwa.js', pattern: /CURRENT_VERSION\s*=.*\|\|\s*['"]([^'"]+)['"]/ },
+  { file: 'src/ui/appBoot.js', pattern: /appVersion:\s*['"]([^'"]+)['"]/ },
+  { file: 'src/ui/pwaBridge.js', pattern: /CURRENT_VERSION\s*=.*\|\|\s*['"]([^'"]+)['"]/ },
 ];
 
 for (const check of versionChecks) {

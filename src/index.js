@@ -74,9 +74,9 @@ import { createSrmSerialTransport } from './hardware/srmSerialTransport.js';
 import { startSrmSimulator } from './hardware/srmSimulator.js';
 import { createInitialLabState } from './state/labState.js';
 import { drawComparisonOverlayChart, drawWingateAnalysisChart } from './ui/analysisCharts.js';
+import { initAppBoot } from './ui/appBoot.js';
 import { createArchiveView } from './ui/archiveView.js';
 import { isAudioEnabled, playBeep, setAudioEnabled } from './ui/audio.js';
-import { initLabBootstrap } from './ui/bootstrap.js';
 import { invalidateThemeCache } from './ui/chartCanvas.js';
 import { initTeacherCloudUI, syncRecordIfTeacherSignedIn } from './ui/cloudArchivePanel.js';
 import { mountCloudSyncBadge } from './ui/cloudSyncBadge.js';
@@ -324,4 +324,4 @@ if (typeof window !== 'undefined') {
   }
 }
 
-initLabBootstrap();
+initAppBoot();

@@ -53,7 +53,6 @@ export default defineConfig({
   plugins: [
     viteStaticCopy({
       targets: [
-        { src: 'js/*', dest: 'js' },
         { src: 'css/*', dest: 'css' },
         { src: 'icons/*', dest: 'icons' },
         { src: 'src/styles/*', dest: 'src/styles' },

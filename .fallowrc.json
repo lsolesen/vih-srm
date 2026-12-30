@@ -120,8 +120,5 @@
         "allow": []
       }
     ]
-  },
-  "ignorePatterns": [
-    "js/**"
-  ]
+  }
 }

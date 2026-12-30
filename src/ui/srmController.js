@@ -34,7 +34,7 @@ function getLabelSlope() {
   return val > 5 && val < 60 ? val : 20.82;
 }
 
-/** @param {SrmState} state */
+/** @param {Record<string, any>} state */
 export function isTurboPollingMode(state) {
   return state.mode === 'FREE' || state.mode === 'PERF';
 }

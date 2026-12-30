@@ -22,7 +22,7 @@ import { createPerfControlsUi } from './perfControlsUi.js';
  *   stopStepTest: (autoStopRec?: boolean, switchToCooldown?: boolean) => Promise<void> | void,
  *   hidePreviousTestBanner: (resetGraph?: boolean) => void,
  *   startRecording: (defaultPrefix: string, testType: string) => void,
- *   stopAndSaveRecording: (extraMeta?: Record<string, any>) => Promise<void>
+ *   stopAndSaveRecording: (extraMeta?: Record<string, any>) => Promise<any>
  * }} ctx
  */
 export function createPerfProtocolRunner(ctx) {

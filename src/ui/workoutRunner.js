@@ -21,7 +21,7 @@ import { drawWorkoutProfile } from './stepChart.js';
  *   abortPerfProtocol: (saveIfCompletedReps?: boolean) => void,
  *   hidePreviousTestBanner: (resetGraph?: boolean) => void,
  *   startRecording: (defaultPrefix: string, testType: string) => void,
- *   stopAndSaveRecording: (extraMeta?: Record<string, any>) => Promise<void>
+ *   stopAndSaveRecording: (extraMeta?: Record<string, any>) => Promise<any>
  * }} ctx
  */
 export function createWorkoutRunner(ctx) {
