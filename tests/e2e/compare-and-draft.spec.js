@@ -10,7 +10,7 @@ test('sammenligning af 2 tests og crash-draft gendannelse virker uden konsolfejl
     if (msg.type() === 'error') errors.push(msg.text());
   });
 
-  await page.goto('/');
+  await page.goto('/?sim=1');
   await page.locator('#simBtn').click();
   await expect(page.locator('#connActiveGroup')).toBeVisible();
 

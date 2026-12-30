@@ -10,7 +10,7 @@ test('cockpit loader uden konsolfejl, afvikler Simulator i ERG og åbner Sky-ark
     if (msg.type() === 'error') errors.push(msg.text());
   });
 
-  await page.goto('/');
+  await page.goto('/?sim=1');
   await expect(page).toHaveTitle(/SRM Ergometer Lab/i);
   await expect(page.locator('#mWatt')).toBeVisible();
   await expect(page.locator('#ergDeadbandSelect')).toHaveValue('5');

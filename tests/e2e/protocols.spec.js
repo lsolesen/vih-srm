@@ -10,7 +10,7 @@ test('trappetest (Max), Wingate (INSTANT) og Import-kalibrering kører uden fejl
     if (msg.type() === 'error') errors.push(msg.text());
   });
 
-  await page.goto('/');
+  await page.goto('/?sim=1');
   await page.locator('#simBtn').click();
   await expect(page.locator('#connActiveGroup')).toBeVisible();
 

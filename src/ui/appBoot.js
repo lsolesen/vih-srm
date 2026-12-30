@@ -181,6 +181,10 @@ export function initAppBoot() {
     if (exhaustWrap) {
       exhaustWrap.style.opacity = getInput('stepPurpose')?.value === 'MAX' ? '1' : '0.45';
     }
+    const simBtn = getEl('simBtn');
+    if (simBtn && new URLSearchParams(window.location.search).get('sim') === '1') {
+      simBtn.hidden = false;
+    }
     hud.setStatus(false, 'Klar – ikke forbundet');
     ergMode.updateErgLockButtonUI(false);
     updateTargetAccuracyUI(state);

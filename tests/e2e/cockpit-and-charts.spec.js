@@ -29,7 +29,7 @@ test('live-graf tegnes ved opstart, og ERG, Ro-bånd, Manuel/Fri, W/kg, tema og 
   });
   page.on('pageerror', (err) => errors.push(err.message));
 
-  await page.goto('/');
+  await page.goto('/?sim=1');
 
   // 1. Live-grafen skal være tegnet op allerede ved opstart (akser, mål-watt og Ro-bånd)
   await expect.poll(() => canvasHasPaintedPixels(page, '#chart'), { timeout: 5000 }).toBe(true);
