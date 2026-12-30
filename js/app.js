@@ -1315,121 +1315,19 @@
     }, 1000);
   }
 
-  function getDefaultGear12Ratio() {
-    return (window.SRM.protocol && window.SRM.protocol.getGear12RefRatio)
-      ? window.SRM.protocol.getGear12RefRatio()
-      : 132.25;
-  }
-
-  function estimateRohloffGear(ratio) {
-    if (!ratio || ratio < 40) return null;
-    if (window.SRM.protocol && window.SRM.protocol.estimateRohloffGearFromRatio) {
-      return window.SRM.protocol.estimateRohloffGearFromRatio(ratio);
-    }
-    var g = 12 + Math.log(ratio / 132.25) / Math.log(1.136);
-    return Math.max(1, Math.min(14, Math.round(g)));
-  }
-
-  function getActiveOrSelectedManualRatio() {
-    var sel = el('manualRefGear') ? el('manualRefGear').value : 'AUTO';
-    if (sel && sel !== 'AUTO' && window.SRM.protocol && window.SRM.protocol.ratioForRohloffGear) {
-      return window.SRM.protocol.ratioForRohloffGear(Number(sel));
-    }
-    return state.flyPerCadRatio || getDefaultGear12Ratio();
-  }
-
-  function predictSteadyWatts(brakeVal, rpm, ratio) {
-    var b = Math.max(0, Number(brakeVal) || 0);
-    var r = ratio || state.flyPerCadRatio || getDefaultGear12Ratio();
-    var fly = rpm * r;
-    if (window.SRM.protocol && window.SRM.protocol.predictWattsAtBrakeAndFly) {
-      return Math.round(window.SRM.protocol.predictWattsAtBrakeAndFly(b, fly));
-    }
-    var fNorm = Math.max(0.35, fly / 8000);
-    var wMech = 55.079 * Math.pow(fNorm, 1.039);
-    if (b <= 423.4) return Math.round(wMech);
-    return Math.round(wMech + 99.569 * Math.pow((b - 423.4) / 1750, 1.624) * Math.pow(fNorm, 1.223));
-  }
-
-  function solveBrakeForTargetWatts(targetW, rpm, ratio) {
-    var r = ratio || state.flyPerCadRatio || getDefaultGear12Ratio();
-    var fly = rpm * r;
-    if (window.SRM.protocol && window.SRM.protocol.solveFeedforwardBrake) {
-      var solved = window.SRM.protocol.solveFeedforwardBrake(targetW, fly);
-      return Math.max(480, Math.min(3950, Math.round(solved / 25) * 25));
-    }
-    return 1500;
-  }
-
-  function updateManualBrakeUI() {
-    if (el('manualBrakeSlider')) el('manualBrakeSlider').value = state.manualBrake;
-    if (el('manualBrakeVal')) el('manualBrakeVal').textContent = state.manualBrake;
-    var ratio = getActiveOrSelectedManualRatio();
-    var gEst = estimateRohloffGear(ratio) || 12;
-    var isLiveMeasured = Boolean(state.flyPerCadRatio && (!el('manualRefGear') || el('manualRefGear').value === 'AUTO'));
-
-    if (el('manualGearBadge')) {
-      el('manualGearBadge').textContent = (isLiveMeasured ? 'Live Gear ~' : 'Valgt Gear ~') + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
-    }
-    if (el('manualPowerPreview')) {
-      var w80 = predictSteadyWatts(state.manualBrake, 80, ratio);
-      var w90 = predictSteadyWatts(state.manualBrake, 90, ratio);
-      el('manualPowerPreview').textContent = 'Gear ~' + gEst + ': ~' + w80 + ' W @ 80 RPM • ~' + w90 + ' W @ 90 RPM';
-    }
-    var pBtns = document.querySelectorAll('.presetBrakeBtn');
-    for (var i = 0; i < pBtns.length; i++) {
-      var bVal = Number(pBtns[i].getAttribute('data-val')) || 1500;
-      var baseLbl = pBtns[i].getAttribute('data-label') || (bVal <= 1400 ? 'Let' : (bVal <= 2300 ? 'Mellem' : 'Tung'));
-      var wEst90 = predictSteadyWatts(bVal, 90, ratio);
-      pBtns[i].textContent = baseLbl + ' (~' + wEst90 + ' W @ 90rpm / ' + bVal + ')';
-      pBtns[i].classList.toggle('active', bVal === state.manualBrake);
-    }
-    if (state.mode === 'MANUAL') {
-      el('mTarget').textContent = 'B' + state.manualBrake;
-      el('mBrake').textContent = state.manualBrake;
-      state.modeChanged = true;
-    }
-  }
-
-  function updateLiveGearIndicator() {
-    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
-    var gEst = estimateRohloffGear(ratio);
-    if (el('freeGearEstBadge') && gEst) {
-      el('freeGearEstBadge').textContent = (state.flyPerCadRatio ? 'Live Gear ~' : 'Ref Gear ~') + gEst + ' (F/RPM ' + Math.round(ratio) + ')';
-    }
-    updateManualBrakeUI();
-    if (state.mode === 'FREE') {
-      updateFreePowerPreviewText();
-    }
-    if (state.mode === 'PERF') {
-      updatePerfControlsUI();
-    }
-  }
-
-  function updateFreePowerPreviewText() {
-    if (!el('freePowerPreview')) return;
-    var ratio = state.flyPerCadRatio || getDefaultGear12Ratio();
-    var gEst = estimateRohloffGear(ratio) || 12;
-    var w85 = predictSteadyWatts(state.freeBrake, 85, ratio);
-    var w95 = predictSteadyWatts(state.freeBrake, 95, ratio);
-    el('freePowerPreview').textContent = 'Gear ~' + gEst + ': ~' + w85 + ' W @ 85 RPM • ~' + w95 + ' W @ 95 RPM';
-  }
-
-  function updateFreeRoadUI() {
-    if (el('freeBrakeSlider')) el('freeBrakeSlider').value = state.freeBrake;
-    if (el('freeBrakeVal')) el('freeBrakeVal').textContent = state.freeBrake;
-    var btns = document.querySelectorAll('.freeProfileBtn');
-    for (var i = 0; i < btns.length; i++) {
-      var bVal = Number(btns[i].getAttribute('data-brake'));
-      btns[i].classList.toggle('active', bVal === state.freeBrake);
-    }
-    updateFreePowerPreviewText();
-    if (state.mode === 'FREE') {
-      el('mStageSub').textContent = state.freeBrake > 0 ? ('Vej-bremse B' + state.freeBrake) : 'Kun inerti (B0)';
-      el('mBrake').textContent = state.freeBrake;
-      state.modeChanged = true;
-    }
-  }
+  var manualFree = window.SRM.createManualFreeControls({
+    state: state,
+    onPerfModeGearUpdate: function () { updatePerfControlsUI(); }
+  });
+  var getDefaultGear12Ratio = manualFree.getDefaultGear12Ratio;
+  var estimateRohloffGear = manualFree.estimateRohloffGear;
+  var getActiveOrSelectedManualRatio = manualFree.getActiveOrSelectedManualRatio;
+  var predictSteadyWatts = manualFree.predictSteadyWatts;
+  var solveBrakeForTargetWatts = manualFree.solveBrakeForTargetWatts;
+  var updateManualBrakeUI = manualFree.updateManualBrakeUI;
+  var updateLiveGearIndicator = manualFree.updateLiveGearIndicator;
+  var updateFreePowerPreviewText = manualFree.updateFreePowerPreviewText;
+  var updateFreeRoadUI = manualFree.updateFreeRoadUI;
 
   function selectPerfSubTab(sub) {
     state.perfSubTab = sub;
@@ -1950,138 +1848,25 @@
   }
 
 
-  function loadParsedWorkout(wk) {
-    if (!wk || !wk.blocks || wk.blocks.length === 0) {
-      window.SRM.utils.showError('Kunne ikke finde nogen gyldige blokke i træningen.');
-      return;
-    }
-    window.SRM.utils.showError('');
-    state.loadedWorkout = wk;
-    var totS = window.SRM.workout.totalDurationSec(wk);
-    el('workoutLoadedInfo').innerHTML =
-      '<strong style="color:#4ade80;">Indlæst: ' + escapeHtml(wk.name) + '</strong> (' +
-      escapeHtml(wk.format) + ' &bull; ' + wk.blocks.length + ' blokke &bull; ' + formatTime(totS) + ')';
-    el('workoutToggleBtn').disabled = false;
-    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
-  }
-
-  function applyWorkoutBlock(idx) {
-    if (!state.loadedWorkout || !state.loadedWorkout.blocks[idx]) return;
-    var blk = state.loadedWorkout.blocks[idx];
-    if (blk.mode === 'MANUAL') {
-      state.manualBrake = blk.brake || 1500;
-      el('manualBrakeSlider').value = state.manualBrake;
-      el('manualBrakeVal').textContent = state.manualBrake;
-      if (state.mode !== 'MANUAL') applyMode('MANUAL', true);
-      else el('mTarget').textContent = 'B' + state.manualBrake;
-    } else if (blk.mode === 'FREE') {
-      if (state.mode !== 'FREE') applyMode('FREE', true);
-    } else {
-      if (state.mode !== 'ERG') applyMode('ERG', true);
-      setTargetWatts(blk.startW);
-    }
-    el('mStageSub').textContent = blk.label || ('Blok ' + (idx + 1));
-    updateCadenceTargetUI();
-    var totS = window.SRM.workout.totalDurationSec(state.loadedWorkout);
-    el('stepBannerInfo').textContent =
-      'Tid ' + formatTime(state.workoutTotalElapsedS) + ' / ' + formatTime(totS) +
-      ' • Blok ' + (idx + 1) + '/' + state.loadedWorkout.blocks.length + ' (' + blk.label +
-      (blk.cadence ? (' • ' + blk.cadence + ' RPM') : '') + ')';
-    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
-    refreshTimeCard();
-  }
-
-  async function stopWorkout(autoSave) {
-    if (state.workoutTimer) clearInterval(state.workoutTimer);
-    state.workoutTimer = null;
-    state.workoutActive = false;
-    el('workoutToggleBtn').textContent = 'Start Protokol';
-    el('workoutToggleBtn').className = 'btn-success';
-    el('workoutNextBtn').disabled = true;
-    state._lastStageStatNum = 0;
-    state._lastStageStatMs = 0;
-    updateCadenceTargetUI();
-    if (el('stepCadencePill')) el('stepCadencePill').style.display = 'none';
-    updateErgLockButtonUI(false);
-    if (autoSave && el('autoRecWorkout').checked && state.recording) {
-      await stopAndSaveRecording();
-    }
-    playBeep(520, 380, 'triangle');
-    window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
-    refreshTimeCard();
-  }
-
-  function advanceWorkoutBlock() {
-    if (!state.workoutActive || !state.loadedWorkout) return;
-    if (state.workoutBlockIdx + 1 >= state.loadedWorkout.blocks.length) {
-      stopWorkout(true);
-      return;
-    }
-    state.workoutBlockIdx++;
-    state.workoutSecInBlock = 0;
-    playBeep(980, 180, 'sine');
-    applyWorkoutBlock(state.workoutBlockIdx);
-  }
-
-  function toggleWorkout() {
-    if (state.workoutActive) {
-      stopWorkout(true);
-      return;
-    }
-    if (!state.loadedWorkout || !state.loadedWorkout.blocks.length) return;
-    if (state.stepActive) stopStepTest(false, false);
-    if (state.perfActive) abortPerfProtocol();
-    hidePreviousTestBanner(true);
-    state.workoutActive = true;
-    state.lastCompletedStepStages = false;
-    state.stageLiveStats = {};
-    state._lastStageStatNum = 0;
-    state._lastStageStatMs = 0;
-    state.workoutBlockIdx = 0;
-    state.workoutSecInBlock = 0;
-    state.workoutTotalElapsedS = 0;
-
-    if (el('autoRecWorkout').checked && !state.recording) {
-      startRecording(state.loadedWorkout.name, 'WORKOUT');
-    }
-
-    el('workoutToggleBtn').textContent = 'Stop Protokol';
-    el('workoutToggleBtn').className = 'btn-danger';
-    el('workoutNextBtn').disabled = false;
-    playBeep(880, 180, 'sine');
-    applyWorkoutBlock(0);
-
-    state.workoutTimer = setInterval(function () {
-      if (!state.workoutActive || !state.loadedWorkout) return;
-      state.workoutTotalElapsedS++;
-      state.workoutSecInBlock++;
-      var blk = state.loadedWorkout.blocks[state.workoutBlockIdx];
-
-      // Linear ramp interpolation for ERG ramp blocks
-      if (blk.mode === 'ERG' && blk.startW !== blk.endW && blk.durationSec > 1) {
-        var frac = Math.min(1, state.workoutSecInBlock / blk.durationSec);
-        setTargetWatts(blk.startW + (blk.endW - blk.startW) * frac);
-      }
-
-      var left = blk.durationSec - state.workoutSecInBlock;
-      if (left === 10 && blk.durationSec >= 20) playBeep(660, 90, 'sine');
-      if (left <= 3 && left > 0) playBeep(740, 80, 'sine');
-
-      if (state.workoutSecInBlock >= blk.durationSec) {
-        advanceWorkoutBlock();
-        return;
-      }
-      var totS = window.SRM.workout.totalDurationSec(state.loadedWorkout);
-      var leftInBlk = Math.max(0, blk.durationSec - state.workoutSecInBlock);
-      el('stepBannerInfo').textContent =
-        'Blok ' + (state.workoutBlockIdx + 1) + '/' + state.loadedWorkout.blocks.length +
-        ': ' + blk.label + ' (' + formatTime(leftInBlk) + ' tilbage • Total ' +
-        formatTime(state.workoutTotalElapsedS) + ' / ' + formatTime(totS) + ')';
-      window.SRM.charts.drawWorkoutProfile(stepCanvas, state);
-      refreshTimeCard();
-    }, 1000);
-  }
-
+  var workoutRunner = window.SRM.createWorkoutRunner({
+    state: state,
+    stepCanvas: stepCanvas,
+    applyMode: applyMode,
+    setTargetWatts: setTargetWatts,
+    updateCadenceTargetUI: updateCadenceTargetUI,
+    updateErgLockButtonUI: updateErgLockButtonUI,
+    refreshTimeCard: refreshTimeCard,
+    stopStepTest: stopStepTest,
+    abortPerfProtocol: abortPerfProtocol,
+    hidePreviousTestBanner: hidePreviousTestBanner,
+    startRecording: startRecording,
+    stopAndSaveRecording: stopAndSaveRecording
+  });
+  var loadParsedWorkout = workoutRunner.loadParsedWorkout;
+  var applyWorkoutBlock = workoutRunner.applyWorkoutBlock;
+  var stopWorkout = workoutRunner.stopWorkout;
+  var advanceWorkoutBlock = workoutRunner.advanceWorkoutBlock;
+  var toggleWorkout = workoutRunner.toggleWorkout;
 
   var archiveView = window.SRM.createArchiveView({
     state: state,
