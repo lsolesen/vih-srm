@@ -83,10 +83,11 @@ export function createErgModeControls(ctx) {
       state._ergCadShiftTicks = 0;
       state._ergShockTicks = 0;
     }
-    if (jumpW >= 12) {
-      const keepFrac = jumpW <= 45 ? 0.65 : 0.4;
+    if (jumpW >= 10) {
+      const isProtocolStep = Boolean(state.stepActive || state.workoutActive);
+      const keepFrac = isProtocolStep ? (jumpW <= 60 ? 1.0 : 0.85) : jumpW <= 45 ? 0.85 : 0.6;
       state.ergITrim = Math.round((state.ergITrim || 0) * keepFrac);
-      if (!state.brakeIsIdle && (state.stepActive || state.workoutActive || jumpW >= 20)) {
+      if (!state.brakeIsIdle && (isProtocolStep || jumpW >= 15)) {
         state._ergStepTransitionPending = true;
       }
     }

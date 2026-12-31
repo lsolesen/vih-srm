@@ -1,5 +1,6 @@
 /**
- * @file Feedforward + PI-bremse-regulator til SRM Ergometer i ERG-tilstand.
+ * @file Feedforward + to-trins PI-bremse-regulator til SRM Ergometer i ERG-tilstand.
+ * Hurtig indsvingning ved start/trinskift + rolig Ro-zone i steady-state.
  * ARKITEKTUR-GRÆNSE (src/ui/): DOM-statusopdatering og bremsekommando via injiceret transport.
  */
 
@@ -34,6 +35,15 @@ export async function runErgRegulationStep(
   const isStepProtocol = Boolean(state.stepActive || state.workoutActive);
   const brakeSub = getEl('mBrakeSub');
 
+  // Beskyt mod kortvarige 0-RPM/0-W udfald fra SRM (<2.2 s), mens svinghjulet stadig roterer hurtigt
+  const flywheelStillSpinning =
+    !state.brakeIsIdle && state.raw13b > 4500 && nowPollMs - (state.lastErgUpdateMs || 0) < 2200;
+
+  if (cad < 22 && flywheelStillSpinning && !state.isCoasting) {
+    await tr.sendBrakeSmart(state, state.brakeLevel, true, forceBrakeSync);
+    return;
+  }
+
   if (cad >= 22 && !state.isCoasting && (state.raw13a > 8 || !state.brakeIsIdle)) {
     const activeRatio = state.flyPerCadRatio || gear12RefRatio;
     const effFly = state.raw13b > 1500 ? state.raw13b : cad * activeRatio;
@@ -42,11 +52,11 @@ export async function runErgRegulationStep(
       state.smoothFly = effFly;
     } else {
       const flyJumpRatio = Math.abs(effFly - state.smoothFly) / Math.max(2000, state.smoothFly);
-      const alphaFly = flyJumpRatio > 0.02 ? 0.85 : 0.35;
+      const alphaFly = flyJumpRatio > 0.02 ? 0.85 : 0.4;
       state.smoothFly = state.smoothFly * (1 - alphaFly) + effFly * alphaFly;
     }
 
-    const isInitialSpinup = (state.ergSpinupTicks || 0) < 12;
+    const isInitialSpinup = (state.ergSpinupTicks || 0) < 10;
     const gearFloorFly = Math.max(6600, 78 * activeRatio);
     const evalFly =
       isInitialSpinup && cad < 68 ? Math.max(state.smoothFly, gearFloorFly) : state.smoothFly;
@@ -60,38 +70,45 @@ export async function runErgRegulationStep(
       state._ergCrankHist = [];
       state._ergStandTicks = 0;
       state._ergStepGraceTicks = 0;
+      state._ergFastSettleTicks = 10;
       state.lastErgFly = effFly;
       state.lastErgCad = cad;
       state.lastErgUpdateMs = nowPollMs;
-      state._lastErgRaw13a = state.raw13a;
-      const bStart = solveFeedforwardBrake(state.targetWatts, Math.max(7000, 86 * activeRatio));
-      state.brakeLevel = Math.round(Math.max(480, Math.min(4095, bStart * 0.92)));
+      const startFly = effFly > 6500 ? effFly : Math.max(7000, 88 * activeRatio);
+      const bStart = solveFeedforwardBrake(state.targetWatts, startFly);
+      state.brakeLevel = Math.round(Math.max(480, Math.min(4095, bStart * 0.96)));
       state._ergTargetBrake = state.brakeLevel;
       state.brakeIsIdle = false;
     }
 
+    let stepTransitionJustApplied = false;
     if (state._ergStepTransitionPending) {
       state._ergStepTransitionPending = false;
+      stepTransitionJustApplied = true;
       state._ergCrankHist = [];
-      state._ergStepGraceTicks = 2;
+      state._ergStepGraceTicks = 1;
+      state._ergFastSettleTicks = 8;
       const immediateB = Math.max(
         480,
         Math.min(4095, Math.round(bFeedforward + (state.ergITrim || 0)))
       );
       const stepJump = immediateB - state.brakeLevel;
       state.brakeLevel = Math.round(
-        state.brakeLevel + Math.max(-260, Math.min(260, stepJump * 0.8))
+        state.brakeLevel + Math.max(-420, Math.min(420, stepJump * 0.95))
       );
       state._ergTargetBrake = immediateB;
     }
 
-    const ergSampleReady = hasNewCrankSample && nowPollMs - (state.lastErgUpdateMs || 0) >= 750;
+    const elapsedSinceErg = nowPollMs - (state.lastErgUpdateMs || 0);
+    const wattChanged = state.raw13a !== state._lastErgRaw13a;
+    const ergSampleReady =
+      hasNewCrankSample && ((wattChanged && elapsedSinceErg >= 550) || elapsedSinceErg >= 950);
+
     if (ergSampleReady && state.raw13a > 0) {
       state.ergSpinupTicks = (state.ergSpinupTicks || 0) + 1;
-      const dtSec = Math.max(
-        0.45,
-        Math.min(3.0, (nowPollMs - (state.lastErgUpdateMs || nowPollMs)) / 1000)
-      );
+      if ((state._ergFastSettleTicks || 0) > 0) state._ergFastSettleTicks -= 1;
+
+      const dtSec = Math.max(0.45, Math.min(3.0, elapsedSinceErg / 1000));
       const dFlyPerSec = (effFly - (state.lastErgFly || effFly)) / dtSec;
       const dCadPerSec = (cad - (state.lastErgCad || cad)) / dtSec;
 
@@ -129,35 +146,42 @@ export async function runErgRegulationStep(
       } else if ((state._ergStandTicks || 0) === 0) {
         const errAvg = state.targetWatts - avgW;
         const errInst = state.targetWatts - steadyEquivWatts;
-        const ctrlErr = 0.55 * errAvg + 0.45 * errInst;
-        const fastAccel = Math.abs(dFlyPerSec) > 260 || Math.abs(dCadPerSec) > 2.6;
+        const inFastSettle =
+          (state._ergFastSettleTicks || 0) > 0 ||
+          Math.abs(errInst) > Math.max(12, state.targetWatts * 0.08);
+        const ctrlErr = inFastSettle
+          ? 0.25 * errAvg + 0.75 * errInst
+          : 0.55 * errAvg + 0.45 * errInst;
+        const fastAccel = Math.abs(dFlyPerSec) > 300 || Math.abs(dCadPerSec) > 3.0;
 
-        // Respektér brugerens Ro-zone (ergDeadbandPct) for at undgå "hunting" ved stabil kadence
         const deadbandPct = Math.max(2, Math.min(12, Number(state.ergDeadbandPct) || 5));
         const innerDeadbandW = Math.max(
           3,
           Math.round(state.targetWatts * (deadbandPct / 100) * 0.6)
         );
-        const crossedTarget = errAvg * errInst < 0;
+        const crossedTarget = !inFastSettle && errAvg * errInst < 0;
+        const evalErrAbs = inFastSettle ? Math.abs(errInst) : Math.abs(errAvg);
 
-        if (Math.abs(errAvg) > innerDeadbandW && !crossedTarget) {
+        if (evalErrAbs > innerDeadbandW && !crossedTarget) {
           if (!fastAccel) {
-            const kiGain = isStepProtocol ? 0.18 : 0.14;
-            const kiStep = Math.max(-24, Math.min(24, ctrlErr * dBdW * kiGain));
+            const baseKi = isStepProtocol ? 0.2 : 0.14;
+            const kiGain = inFastSettle ? (isStepProtocol ? 0.46 : 0.36) : baseKi;
+            const maxKiStep = inFastSettle ? 68 : 24;
+            const kiStep = Math.max(-maxKiStep, Math.min(maxKiStep, ctrlErr * dBdW * kiGain));
             if (!(kiStep > 0 && watts > state.targetWatts + 8)) {
               state.ergITrim = Math.max(
-                -450,
-                Math.min(450, Math.round((state.ergITrim || 0) + kiStep))
+                -520,
+                Math.min(520, Math.round((state.ergITrim || 0) + kiStep))
               );
             }
           } else if (dFlyPerSec > 120 && watts > state.targetWatts + 15) {
             const fastDropStep = Math.max(
-              -20,
-              Math.round((state.targetWatts - watts) * dBdW * 0.1)
+              -36,
+              Math.round((state.targetWatts - watts) * dBdW * 0.16)
             );
             state.ergITrim = Math.max(
-              -450,
-              Math.min(450, Math.round((state.ergITrim || 0) + fastDropStep))
+              -520,
+              Math.min(520, Math.round((state.ergITrim || 0) + fastDropStep))
             );
           }
         }
@@ -166,6 +190,7 @@ export async function runErgRegulationStep(
       state.lastErgFly = effFly;
       state.lastErgCad = cad;
       state.lastErgUpdateMs = nowPollMs;
+      state._lastErgRaw13a = state.raw13a;
     }
 
     const desiredBrake = Math.max(
@@ -175,14 +200,19 @@ export async function runErgRegulationStep(
     state._ergTargetBrake = desiredBrake;
     let deltaB = desiredBrake - state.brakeLevel;
 
-    // Justér kun bremsen ved ny krank-måling, trin-overgang eller første sync (undgår 11 Hz over-slewing)
-    if (ergSampleReady || (state._ergStepGraceTicks || 0) > 0 || !state._lastSentBrakeLevel) {
-      if (deltaB > 0 && watts > state.targetWatts + 8) deltaB = 0;
-      if (Math.abs(deltaB) >= 6) {
-        const maxUp = isStepProtocol ? 70 : 50;
-        const maxDown = isStepProtocol ? 110 : 85;
+    if (
+      stepTransitionJustApplied ||
+      ergSampleReady ||
+      (state._ergStepGraceTicks || 0) > 0 ||
+      !state._lastSentBrakeLevel
+    ) {
+      if (deltaB > 0 && watts > state.targetWatts + 8 && !stepTransitionJustApplied) deltaB = 0;
+      const inFastSlew = (state._ergFastSettleTicks || 0) > 0 || Math.abs(deltaB) > 55;
+      if (Math.abs(deltaB) >= (inFastSlew ? 4 : 6)) {
+        const maxUp = inFastSlew ? (isStepProtocol ? 180 : 130) : isStepProtocol ? 75 : 50;
+        const maxDown = inFastSlew ? 200 : isStepProtocol ? 115 : 85;
         const maxSlew = deltaB < 0 ? maxDown : maxUp;
-        const frac = 0.5;
+        const frac = inFastSlew ? 0.85 : 0.52;
         const step =
           Math.abs(deltaB) > maxSlew
             ? deltaB > 0
@@ -209,6 +239,7 @@ export async function runErgRegulationStep(
     state._ergCrankHist = [];
     state._ergStandTicks = 0;
     state._ergStepGraceTicks = 0;
+    state._ergFastSettleTicks = 0;
     state.brakeLevel = 512;
     if (brakeSub) brakeSub.textContent = 'Hvile (sluppet)';
     await tr.sendBrakeSmart(state, 512, false, forceBrakeSync);
