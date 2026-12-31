@@ -84,7 +84,8 @@ export async function runErgRegulationStep(
       state._ergTargetBrake = immediateB;
     }
 
-    if (hasNewCrankSample && state.raw13a > 0) {
+    const ergSampleReady = hasNewCrankSample && nowPollMs - (state.lastErgUpdateMs || 0) >= 750;
+    if (ergSampleReady && state.raw13a > 0) {
       state.ergSpinupTicks = (state.ergSpinupTicks || 0) + 1;
       const dtSec = Math.max(
         0.45,
@@ -174,7 +175,7 @@ export async function runErgRegulationStep(
     let deltaB = desiredBrake - state.brakeLevel;
 
     // Justér kun bremsen ved ny krank-måling, trin-overgang eller første sync (undgår 11 Hz over-slewing)
-    if (hasNewCrankSample || (state._ergStepGraceTicks || 0) > 0 || !state._lastSentBrakeLevel) {
+    if (ergSampleReady || (state._ergStepGraceTicks || 0) > 0 || !state._lastSentBrakeLevel) {
       if (deltaB > 0 && watts > state.targetWatts + 8) deltaB = 0;
       if (Math.abs(deltaB) >= 6) {
         const maxUp = isStepProtocol ? 70 : 50;
