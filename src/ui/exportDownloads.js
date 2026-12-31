@@ -62,7 +62,7 @@ export function downloadTestJSON(filename, testObj) {
   const payload = {
     schema: 'srm-ergometer-lab-test/v1',
     app: 'SRM Ergometer Lab PWA',
-    version: '9.27.2',
+    version: '9.27.3',
     exportedAt: new Date().toISOString(),
     calibration: getCalibrationSnapshot(testObj),
     test: {
@@ -180,7 +180,7 @@ export async function exportFullBackupJson() {
   const all = await getAllTestRecords();
   const payload = {
     app: 'SRM Ergometer Lab PWA',
-    version: '9.27.2',
+    version: '9.27.3',
     exportedAt: new Date().toISOString(),
     settings: {
       baudRate: getInput('baudRate')?.value || '9600',

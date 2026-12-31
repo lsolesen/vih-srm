@@ -43,7 +43,7 @@ function getWorkerVersion(worker) {
  * }} [opts]
  */
 export function initPWA(opts) {
-  const CURRENT_VERSION = opts?.appVersion || '9.27.2';
+  const CURRENT_VERSION = opts?.appVersion || '9.27.3';
   const isRecordingFn = opts?.isRecording || (() => false);
   const stopAndSaveFn = opts?.stopAndSave || (async () => {});
 

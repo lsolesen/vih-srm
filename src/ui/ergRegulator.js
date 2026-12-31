@@ -63,6 +63,7 @@ export async function runErgRegulationStep(
       state.lastErgFly = effFly;
       state.lastErgCad = cad;
       state.lastErgUpdateMs = nowPollMs;
+      state._lastErgRaw13a = state.raw13a;
       const bStart = solveFeedforwardBrake(state.targetWatts, Math.max(7000, 86 * activeRatio));
       state.brakeLevel = Math.round(Math.max(480, Math.min(4095, bStart * 0.92)));
       state._ergTargetBrake = state.brakeLevel;

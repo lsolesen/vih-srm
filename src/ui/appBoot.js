@@ -194,7 +194,7 @@ export function initAppBoot() {
     void archiveView.checkCrashDraft();
 
     initPWA({
-      appVersion: '9.27.2',
+      appVersion: '9.27.3',
       isRecording: () => state.recording,
       stopAndSave: async () => {
         await recordingMgr.stopUserSessionAndSave();
